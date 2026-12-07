@@ -66,3 +66,15 @@ def test_devig_sums_to_one():
 def test_kelly_zero_without_edge():
     assert market.kelly_fraction(0.4, 2.0) == 0
     assert market.kelly_fraction(0.6, 2.0) > 0
+
+
+def test_warm_start_matches_cold_start(league):
+    matches, _, names = league
+    a = matches[matches.date < matches.date.min() + pd.Timedelta(days=500)]
+    b = matches[matches.date < matches.date.min() + pd.Timedelta(days=540)]
+    prev = DixonColes().fit(a)
+    cold = DixonColes().fit(b)
+    warm = DixonColes().fit(b, init=prev)
+    for h, aw in [(names[0], names[1]), (names[2], names[3])]:
+        pc, pw = cold.predict(h, aw), warm.predict(h, aw)
+        assert abs(pc["p_h"] - pw["p_h"]) < 0.004 and abs(pc["p_a"] - pw["p_a"]) < 0.004

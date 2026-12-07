@@ -34,6 +34,7 @@ def walk_forward(league_df: pd.DataFrame, test_start, refit_days: int = 14,
     if test.empty:
         return pd.DataFrame()
     out = []
+    prev = None
     block_start = test["date"].min().normalize()
     end = test["date"].max()
     while block_start <= end:
@@ -42,7 +43,8 @@ def walk_forward(league_df: pd.DataFrame, test_start, refit_days: int = 14,
         train = df[(df["date"] < block_start)
                    & (df["date"] >= block_start - pd.Timedelta(days=365 * TRAIN_YEARS))]
         if len(blk) and len(train) >= min_train:
-            model = DixonColes(half_life_days=half_life).fit(train, as_of=block_start)
+            model = DixonColes(half_life_days=half_life).fit(train, as_of=block_start, init=prev)
+            prev = model
             preds = pd.DataFrame([model.predict(r.home, r.away) for r in blk.itertuples()],
                                  index=blk.index)
             out.append(pd.concat([blk, preds], axis=1))
@@ -68,7 +70,7 @@ def run_backtest(matches: pd.DataFrame, leagues: list[str] | None = None, test_s
         # stack için ikinci sezondan itibaren DC tahmini üret (ilk sezon sadece eğitim verisi)
         use_stack = stack and len(seasons) >= test_seasons + 2
         wf_start = d[d["season"] == seasons[1]]["date"].min() if use_stack else test_start
-        step = max(refit_days, 21) if use_stack else refit_days
+        step = max(refit_days, 28) if use_stack else refit_days
         bt = walk_forward(d, wf_start, step, half_life)
         if bt.empty:
             continue

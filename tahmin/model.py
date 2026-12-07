@@ -90,8 +90,10 @@ class DixonColes:
         return nll, grad
 
     # ------------------------------------------------------------------ fit
-    def fit(self, df: pd.DataFrame, as_of=None) -> "DixonColes":
-        """df: date, home, away, hg, ag kolonları. as_of sonrası maçlar kullanılmaz."""
+    def fit(self, df: pd.DataFrame, as_of=None, init: "DixonColes | None" = None) -> "DixonColes":
+        """df: date, home, away, hg, ag kolonları. as_of sonrası maçlar kullanılmaz.
+        init: önceki fit edilmiş model; parametreleri başlangıç noktası olarak (isimle eşleyerek)
+        kullanılır, yakınsamayı birkaç kat hızlandırır (sonuç aynıdır)."""
         as_of = (
             pd.Timestamp(as_of) if as_of is not None
             else df["date"].max() + pd.Timedelta(days=1)
@@ -112,6 +114,14 @@ class DixonColes:
         p0 = np.zeros(3 + 2 * n)
         p0[0] = np.log(max((x.mean() + y.mean()) / 2, 0.5))
         p0[1] = 0.25
+        if init is not None and init.params is not None:
+            n0 = len(init.teams)
+            p0[:3] = init.params[:3]
+            for t, i in self._idx.items():
+                j = init._idx.get(t)
+                if j is not None:
+                    p0[3 + i] = init.params[3 + j]
+                    p0[3 + n + i] = init.params[3 + n0 + j]
         bounds = [(None, None), (None, None), (-0.3, 0.3)] + [(None, None)] * (2 * n)
         res = minimize(
             self._objective, p0, args=(h, a, x, y, w, n),
