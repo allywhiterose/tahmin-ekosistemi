@@ -1,0 +1,129 @@
+"""Komut satırı: python -m tahmin <update|backtest|predict|demo>."""
+from __future__ import annotations
+
+import argparse
+
+import pandas as pd
+
+from . import backtest as bt_mod
+from . import data, predict, synth
+from .config import DEFAULT_DB, DEFAULT_LEAGUES, DEMO_DB, LEAGUES, last_seasons
+
+pd.set_option("display.width", 200)
+pd.set_option("display.max_columns", 30)
+
+
+def _leagues(s: str | None) -> list[str]:
+    return [x.strip() for x in s.split(",")] if s else DEFAULT_LEAGUES
+
+
+def cmd_update(a):
+    seasons = last_seasons(a.seasons)
+    print(f"Veri indiriliyor: {_leagues(a.leagues)} / {seasons}")
+    total = data.update_all(_leagues(a.leagues), seasons, a.db)
+    print(f"Toplam {total} maç. DB: {a.db}")
+
+
+def _report_backtest(bt: pd.DataFrame, a) -> None:
+    table, stats = bt_mod.evaluate(bt)
+    print("\n=== Olasılık kalitesi (düşük = iyi) ===")
+    print(table.round(4).to_string(index=False))
+    lo = stats["ll_diff"] - 1.96 * stats["ll_diff_se"]
+    hi = stats["ll_diff"] + 1.96 * stats["ll_diff_se"]
+    verdict = ("model piyasadan İSTATİSTİKSEL OLARAK daha iyi" if hi < 0 else
+               "model piyasadan istatistiksel olarak daha KÖTÜ" if lo > 0 else
+               "fark istatistiksel olarak anlamlı değil")
+    print(f"\nModel - kapanış piyasası log-loss farkı: {stats['ll_diff']:+.4f} "
+          f"(%95 GA {lo:+.4f} .. {hi:+.4f}, n={stats['n']}) -> {verdict}")
+
+    cols = ["harman_w", "min_edge", "n_bets", "roi", "roi_lo", "roi_hi", "avg_clv", "max_drawdown"]
+    for lg in sorted(bt["league"].unique()):
+        sub = bt[bt["league"] == lg]
+        t, s = bt_mod.evaluate(sub)
+        m, mk = t.iloc[0]["logloss"], t.iloc[1]["logloss"]
+        print(f"\n=== {lg}: model logloss {m:.4f} vs kapanış piyasası {mk:.4f} "
+              f"(fark {s['ll_diff']:+.4f} ± {1.96 * s['ll_diff_se']:.4f}) ===")
+        print("Bahis simülasyonu (1 birim sabit bahis; ROI = bahis başına getiri)")
+        sw = bt_mod.sweep(sub, edges=(0.03, 0.05, 0.08), blends=(0.0, 0.5))
+        print(sw[cols].round(3).to_string(index=False))
+    print("\nNot: ROI güven aralığı (roi_lo..roi_hi) 0'ı içeriyorsa sonuç şanstan ayırt edilemez. "
+          "avg_clv > 0 ve kalıcıysa asıl işaret odur.")
+
+
+def cmd_backtest(a):
+    matches = data.load_matches(a.db, leagues=_leagues(a.leagues) if a.leagues else None)
+    if matches.empty:
+        raise SystemExit("DB boş. Önce: python -m tahmin update")
+    bt = bt_mod.run_backtest(matches, _leagues(a.leagues) if a.leagues else None,
+                             a.test_seasons, a.refit_days, a.half_life)
+    if bt.empty:
+        raise SystemExit("Backtest sonucu boş (yeterli sezon yok).")
+    out = bt.copy()
+    out["date"] = out["date"].dt.strftime("%Y-%m-%d")
+    with data.connect(a.db) as con:
+        out.to_sql("backtest", con, if_exists="replace", index=False)
+    _report_backtest(bt, a)
+
+
+def cmd_predict(a):
+    df = predict.predict_fixtures(a.db, _leagues(a.leagues) if a.leagues else None,
+                                  half_life=a.half_life, w_market=a.blend, min_edge=a.min_edge)
+    if df.empty:
+        raise SystemExit("Yaklaşan maç yok. Önce: python -m tahmin update")
+    show = df[df.get("value", False) == True] if a.only_value else df  # noqa: E712
+    cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "pick", "pick_odds",
+                        "edge", "kelly"] if c in show.columns]
+    print(show[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
+
+
+def cmd_demo(a):
+    """İnternetsiz demo: E0 = adil piyasa, T1 = hatalı (sömürülebilir) açılış oranları."""
+    print("Sentetik veri üretiliyor...")
+    db = DEMO_DB
+    if db.exists():
+        db.unlink()
+    m1, f1 = synth.generate("E0", n_seasons=4, seed=1, open_noise=0.0)
+    m2, f2 = synth.generate("T1", n_seasons=4, seed=2, open_noise=0.10)
+    data.save_matches(pd.concat([m1, m2]), db, replace=True)
+    data.save_matches(pd.concat([f1, f2]), db, table="fixtures", replace=True)
+    a.db = db
+    a.leagues, a.test_seasons, a.refit_days, a.half_life = None, 2, 14, 365.0
+    print("E0: piyasa adil (model yenememeli) | T1: açılış oranlarında hata var (model/CLV yakalamalı)")
+    cmd_backtest(a)
+    print(f"\nDemo DB: {db}\nDashboard: TAHMIN_DB={db} streamlit run dashboard.py")
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tahmin", description=__doc__)
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--db", default=str(DEFAULT_DB))
+    common.add_argument("--leagues", help=f"virgüllü kodlar, örn. E0,T1. Mevcut: {','.join(LEAGUES)}")
+
+    p = sub.add_parser("update", parents=[common], help="verileri indir")
+    p.add_argument("--seasons", type=int, default=6)
+    p.set_defaults(fn=cmd_update)
+
+    p = sub.add_parser("backtest", parents=[common], help="walk-forward backtest")
+    p.add_argument("--test-seasons", type=int, default=2)
+    p.add_argument("--refit-days", type=int, default=14)
+    p.add_argument("--half-life", type=float, default=365.0)
+    p.set_defaults(fn=cmd_backtest)
+
+    p = sub.add_parser("predict", parents=[common], help="yaklaşan maç tahminleri")
+    p.add_argument("--half-life", type=float, default=365.0)
+    p.add_argument("--blend", type=float, default=0.5, help="piyasa harman ağırlığı 0..1")
+    p.add_argument("--min-edge", type=float, default=0.03)
+    p.add_argument("--only-value", action="store_true")
+    p.set_defaults(fn=cmd_predict)
+
+    p = sub.add_parser("refresh", parents=[common], help="indir + backtest (sunucu için)")
+    p.add_argument("--seasons", type=int, default=6)
+    p.set_defaults(fn=lambda a: __import__("tahmin.refresh", fromlist=["refresh"]).refresh(
+        a.db, _leagues(a.leagues), a.seasons))
+
+    p = sub.add_parser("demo", help="sentetik veriyle uçtan uca demo")
+    p.set_defaults(fn=cmd_demo)
+
+    a = ap.parse_args(argv)
+    a.fn(a)

@@ -1,0 +1,192 @@
+"""Streamlit dashboard:  streamlit run dashboard.py
+Farklı bir DB için: TAHMIN_DB=data/demo.db streamlit run dashboard.py
+"""
+from __future__ import annotations
+
+import hmac
+import os
+from pathlib import Path
+
+import pandas as pd
+import streamlit as st
+
+from tahmin import backtest as bt_mod
+from tahmin import data, predict
+from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
+from tahmin.predict import fit_league_models
+from tahmin.refresh import refresh
+
+st.set_page_config(page_title="Tahmin Ekosistemi", layout="wide")
+
+# ------------------------------------------------- isteğe bağlı şifre (sunucuda)
+_pw = os.environ.get("DASHBOARD_PASSWORD")
+if _pw and not st.session_state.get("auth"):
+    st.title("⚽ Tahmin Ekosistemi")
+    entered = st.text_input("Şifre", type="password")
+    if entered and hmac.compare_digest(entered, _pw):
+        st.session_state["auth"] = True
+        st.rerun()
+    elif entered:
+        st.error("Yanlış şifre")
+    st.stop()
+
+st.title("⚽ Futbol Tahmin Ekosistemi")
+
+if st.sidebar.button("Verileri güncelle (indir + backtest)"):
+    with st.spinner("Veriler indiriliyor ve backtest çalışıyor (1-3 dk)..."):
+        ok = refresh(str(DEFAULT_DB))
+    st.cache_data.clear()
+    st.sidebar.success("Güncellendi" if ok else "Güncellenemedi (veri kaynağına ulaşılamadı?)")
+
+# ------------------------------------------------------------------ yan menü
+dbs = sorted(DATA_DIR.glob("*.db"))
+env_db = Path(os.environ.get("TAHMIN_DB", DEFAULT_DB))
+if env_db not in dbs and env_db.exists():
+    dbs.insert(0, env_db)
+if not dbs:
+    st.warning("Henüz veri yok. Terminalde `python -m tahmin update` (gerçek veri) "
+               "veya `python -m tahmin demo` (sentetik) çalıştır.")
+    st.stop()
+default_i = dbs.index(env_db) if env_db in dbs else 0
+db = st.sidebar.selectbox("Veritabanı", dbs, index=default_i, format_func=lambda p: p.name)
+if "demo" in db.name:
+    st.sidebar.info("Demo DB: sentetik veri. Sonuçlar gerçek dünya hakkında bir şey söylemez.")
+
+st.sidebar.header("Model / strateji")
+half_life = st.sidebar.slider("Yarı ömür (gün)", 90, 900, 365, 15,
+                              help="Eski maçların ağırlığı bu sürede yarıya düşer.")
+w_market = st.sidebar.slider("Piyasa harman ağırlığı", 0.0, 1.0, 0.5, 0.05,
+                             help="0 = sadece model, 1 = sadece piyasa. Yüksek değer sahte 'value'yu azaltır.")
+min_edge = st.sidebar.slider("Min. edge", 0.0, 0.20, 0.03, 0.005, format="%.3f")
+kelly_frac = st.sidebar.slider("Kelly oranı", 0.05, 1.0, 0.25, 0.05)
+bankroll = st.sidebar.number_input("Bankroll", 100.0, 1_000_000.0, 1000.0, 100.0)
+st.sidebar.caption("Bahis = para kaybı riski. Model piyasayı yenmeden gerçek parayla oynama.")
+
+mtime = db.stat().st_mtime
+
+
+@st.cache_data(show_spinner="Tahminler hesaplanıyor...")
+def get_predictions(db_path: str, _mtime: float, half_life, w_market, min_edge, kelly_frac):
+    return predict.predict_fixtures(db_path, half_life=half_life, w_market=w_market,
+                                    min_edge=min_edge, kelly_frac=kelly_frac)
+
+
+@st.cache_data
+def get_backtest(db_path: str, _mtime: float):
+    with data.connect(db_path) as con:
+        try:
+            df = pd.read_sql("SELECT * FROM backtest", con, parse_dates=["date"])
+        except Exception:
+            return pd.DataFrame()
+    return df
+
+
+@st.cache_data(show_spinner="Takım güçleri hesaplanıyor...")
+def get_ratings(db_path: str, _mtime: float, league: str, half_life: float):
+    m = data.load_matches(db_path, leagues=[league])
+    models = fit_league_models(m, half_life=half_life)
+    return models[league].ratings() if league in models else pd.DataFrame()
+
+
+tab_fx, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Backtest", "Takım güçleri"])
+
+# ----------------------------------------------------------- yaklaşan maçlar
+with tab_fx:
+    pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac)
+    if pred.empty:
+        st.info("Yaklaşan maç bulunamadı. `python -m tahmin update` ile fixtures'ı güncelle.")
+    else:
+        only_value = st.checkbox("Sadece value bet'ler", value=False)
+        view = pred[pred.get("value", False) == True] if only_value else pred  # noqa: E712
+        st.caption(f"{len(view)} maç · value = harmanlı olasılık × oran − 1 ≥ {min_edge:.1%}")
+        out = view.copy()
+        out["date"] = out["date"].dt.strftime("%d.%m %a")
+        if "kelly" in out:
+            out["stake"] = (out["kelly"] * bankroll).round(0)
+        cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a",
+                            "p_over25", "p_btts", "pick", "pick_odds", "edge", "stake", "bilinen_takim"]
+                if c in out.columns]
+        pct = {c: st.column_config.NumberColumn(format="%.1f%%") for c in
+               ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge"] if c in cols}
+        for c in pct:
+            out[c] = out[c] * 100
+        st.dataframe(out[cols], width='stretch', hide_index=True, column_config={
+            **pct,
+            "p_h": st.column_config.NumberColumn("Model 1", format="%.1f%%"),
+            "p_d": st.column_config.NumberColumn("Model X", format="%.1f%%"),
+            "p_a": st.column_config.NumberColumn("Model 2", format="%.1f%%"),
+            "m_h": st.column_config.NumberColumn("Piyasa 1", format="%.1f%%"),
+            "m_d": st.column_config.NumberColumn("Piyasa X", format="%.1f%%"),
+            "m_a": st.column_config.NumberColumn("Piyasa 2", format="%.1f%%"),
+            "p_over25": st.column_config.NumberColumn("2.5 Üst", format="%.1f%%"),
+            "p_btts": st.column_config.NumberColumn("KG Var", format="%.1f%%"),
+            "edge": st.column_config.NumberColumn("Edge", format="%.1f%%"),
+            "pick_odds": st.column_config.NumberColumn("Oran", format="%.2f"),
+            "stake": st.column_config.NumberColumn("Önerilen stake"),
+            "bilinen_takim": st.column_config.CheckboxColumn("Takımlar tanıdık"),
+        })
+        st.warning("Büyük 'edge' çoğu zaman modelin hatasıdır (sakatlık, kadro, motivasyon modelde yok). "
+                   "Backtest sekmesinde CLV pozitif çıkmadıkça bu listeye güvenme.")
+
+# ------------------------------------------------------------------ backtest
+with tab_bt:
+    bt = get_backtest(str(db), mtime)
+    if bt.empty:
+        st.info("Backtest sonucu yok. Çalıştır: `python -m tahmin backtest`")
+    else:
+        lgs = sorted(bt["league"].unique())
+        lg = st.selectbox("Lig", ["Tümü"] + lgs, format_func=lambda x: LEAGUES.get(x, x))
+        sub = bt if lg == "Tümü" else bt[bt["league"] == lg]
+        table, stats = bt_mod.evaluate(sub)
+        c1, c2 = st.columns([3, 2])
+        with c1:
+            st.subheader("Olasılık kalitesi")
+            st.dataframe(table.round(4), hide_index=True, width='stretch')
+        with c2:
+            lo = stats["ll_diff"] - 1.96 * stats["ll_diff_se"]
+            hi = stats["ll_diff"] + 1.96 * stats["ll_diff_se"]
+            st.metric("Model − kapanış piyasası (log-loss)", f"{stats['ll_diff']:+.4f}",
+                      help="Negatif = model piyasadan iyi. Piyasayı yenmek zordur.")
+            st.caption(f"%95 GA: {lo:+.4f} .. {hi:+.4f}  ·  n = {stats['n']}")
+
+        st.subheader("Bahis simülasyonu")
+        bets, s = bt_mod.simulate_bets(sub, min_edge=min_edge, w_market=w_market,
+                                       kelly_frac=kelly_frac)
+        if bets.empty:
+            st.info("Bu ayarlarla hiç bahis oluşmadı. Min. edge'i düşür.")
+        else:
+            m1, m2, m3, m4, m5 = st.columns(5)
+            m1.metric("Bahis sayısı", s["n_bets"])
+            m2.metric("ROI", f"{s['roi']:+.1%}", help=f"%95 GA {s['roi_lo']:+.1%} .. {s['roi_hi']:+.1%}")
+            m3.metric("Ort. CLV", "–" if pd.isna(s["avg_clv"]) else f"{s['avg_clv']:+.1%}",
+                      help="Oynadığın oran / kapanış oranı − 1. Kalıcı pozitif CLV gerçek edge'in en güvenilir işareti.")
+            m4.metric("Maks. düşüş", f"{s['max_drawdown']:.0%}")
+            m5.metric("Kelly bankroll", f"{s['bankroll_end']:.0f}", help="Başlangıç 100")
+            st.caption(f"ROI %95 güven aralığı: {s['roi_lo']:+.1%} .. {s['roi_hi']:+.1%}. "
+                       "Aralık 0'ı içeriyorsa kâr/zarar şanstan ayırt edilemez.")
+            curve = bets.assign(birikimli_kar=bets["profit"].cumsum()).set_index("date")["birikimli_kar"]
+            st.line_chart(curve)
+            st.line_chart(bets.set_index("date")["bankroll"])
+
+        with st.expander("Parametre taraması (harman × min edge)"):
+            sw = bt_mod.sweep(sub)
+            st.dataframe(sw[["harman_w", "min_edge", "n_bets", "roi", "roi_lo", "roi_hi", "avg_clv",
+                             "max_drawdown"]].round(3), hide_index=True, width='stretch')
+            st.caption("Çok kombinasyon deneyip en iyisini seçmek overfit'tir. "
+                       "Seçtiğin ayarı backtest dışındaki yeni sezonda doğrula.")
+
+# ------------------------------------------------------------ takım güçleri
+with tab_rt:
+    matches = data.load_matches(str(db))
+    lgs = sorted(matches["league"].unique()) if not matches.empty else []
+    if not lgs:
+        st.info("Maç verisi yok.")
+    else:
+        lg = st.selectbox("Lig", lgs, key="rt_lg", format_func=lambda x: LEAGUES.get(x, x))
+        r = get_ratings(str(db), mtime, lg, half_life)
+        if r.empty:
+            st.info("Bu lig için yeterli veri yok.")
+        else:
+            st.dataframe(r.round(3), hide_index=True, width='stretch')
+            st.bar_chart(r.set_index("takim")["genel"])
+            st.caption("hucum: atılan gol gücü · savunma: yüksek = az gol yer · genel = toplam.")
