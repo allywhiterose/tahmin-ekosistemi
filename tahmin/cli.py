@@ -88,6 +88,30 @@ def cmd_predict(a):
     print(show[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
 
+def cmd_iddaa(a):
+    """iddaa erişim/yapı tanısı: sunucuda çalıştırılınca log'a ne geldiğini gösterir."""
+    from . import iddaa
+    snap = iddaa.fetch_snapshot()
+    print(f"[iddaa] zaman={snap.fetched_at:%H:%M:%S}Z etkinlik={snap.n_events} "
+          f"geçerli_1X2={len(snap.events)} reddedilen={snap.n_rejected} hata={snap.error}")
+    for n in snap.notes[:10]:
+        print("[iddaa] not:", n)
+    if not snap.events.empty:
+        print(snap.events.head(15).to_string(index=False))
+    if snap.error or snap.events.empty:
+        try:  # ham yapıyı göster (ayrıştırıcıyı düzeltmek için)
+            ev = iddaa._get_json("events", {"st": 1, "type": 0, "version": 0})
+            d = iddaa._data(ev)
+            first = (d.get("events") or [None])[0] if isinstance(d, dict) else None
+            print("[iddaa] ham events anahtarları:", list(d)[:10] if isinstance(d, dict) else type(d))
+            print("[iddaa] ilk etkinlik:", str(first)[:1500])
+            cfg = iddaa._data(iddaa._get_json("get_market_config"))
+            ms = cfg.get("m", {}) if isinstance(cfg, dict) else {}
+            print("[iddaa] market örnekleri:", [(k, v.get("n")) for k, v in list(ms.items())[:12]])
+        except Exception as exc:
+            print("[iddaa] ham veri çekilemedi:", type(exc).__name__, exc)
+
+
 def cmd_demo(a):
     """İnternetsiz demo: E0 = adil piyasa, T1 = hatalı (sömürülebilir) açılış oranları."""
     print("Sentetik veri üretiliyor...")
@@ -134,6 +158,9 @@ def main(argv=None):
     p.add_argument("--seasons", type=int, default=6)
     p.set_defaults(fn=lambda a: __import__("tahmin.refresh", fromlist=["refresh"]).refresh(
         a.db, _leagues(a.leagues), a.seasons))
+
+    p = sub.add_parser("iddaa", help="iddaa bülten erişim tanısı")
+    p.set_defaults(fn=cmd_iddaa)
 
     p = sub.add_parser("demo", help="sentetik veriyle uçtan uca demo")
     p.set_defaults(fn=cmd_demo)

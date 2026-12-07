@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from tahmin import backtest as bt_mod
-from tahmin import data, predict
+from tahmin import data, iddaa, predict
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -130,9 +130,31 @@ with tab_fx:
     if pred.empty:
         st.info("Yaklaşan maç bulunamadı. `python -m tahmin update` ile fixtures'ı güncelle.")
     else:
+        # ---- iddaa canlı oranları (resmî olmayan kaynak; her zaman durumu gösterilir)
+        c_a, c_b = st.columns([3, 1])
+        if c_b.button("iddaa'yı yenile"):
+            snap = iddaa.get_snapshot(force=True)
+        else:
+            snap = iddaa.get_snapshot()
+        if snap.ok:
+            age = snap.age_seconds / 60
+            msg = (f"iddaa: {len(snap.events)} maçın 1X2 oranı alındı · {age:.0f} dk önce çekildi "
+                   f"({snap.fetched_at:%H:%M} UTC)")
+            (c_a.success if age <= 5 else c_a.warning)(msg + ("" if age <= 5 else " — ESKİ olabilir"))
+            if snap.n_rejected:
+                c_a.caption(f"{snap.n_rejected} maç doğrulamayı geçemediği için gösterilmedi.")
+            pred = iddaa.attach_iddaa(pred, snap, min_edge, kelly_frac)
+        else:
+            c_a.error(f"iddaa oranı ALINAMADI ({snap.error}). Aşağıdaki oranlar iddaa DEĞİL, "
+                      "football-data kaynaklı (yurt dışı bahisçi) oranlardır.")
+        has_iddaa = "iddaa_h" in pred.columns and pred["iddaa_h"].notna().any()
         only_value = st.checkbox("Sadece value bet'ler", value=False)
-        view = pred[pred.get("value", False) == True] if only_value else pred  # noqa: E712
-        st.caption(f"{len(view)} maç · value = harmanlı olasılık × oran − 1 ≥ {min_edge:.1%}")
+        vcol = "iddaa_value" if has_iddaa else "value"
+        view = pred[pred.get(vcol, False) == True] if only_value else pred  # noqa: E712
+        if has_iddaa:
+            view = view[view["iddaa_h"].notna()] if only_value else view
+        st.caption(f"{len(view)} maç · value = model olasılığı × oran − 1 ≥ {min_edge:.1%}"
+                   + (" · 'İddaa' sütunları canlı iddaa oranıdır; eşleşmeyen maçta boştur" if has_iddaa else ""))
         out = view.copy()
         if "s_h" in out.columns:  # Stack kullanılan satırlarda gösterilen olasılık = Stack olasılığı
             mk = out["model_kullanilan"] == "Stack"
@@ -141,12 +163,15 @@ with tab_fx:
         out["date"] = out["date"].dt.strftime("%d.%m %a")
         if "kelly" in out:
             out["stake"] = (out["kelly"] * bankroll).round(0)
+        if has_iddaa:
+            out["stake"] = (out["iddaa_kelly"] * bankroll).round(0)
         cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a",
-                            "p_over25", "p_btts", "pick", "pick_odds", "edge", "stake", "model_kullanilan",
-                            "bilinen_takim"]
+                            "p_over25", "p_btts", "iddaa_h", "iddaa_d", "iddaa_a", "iddaa_pick",
+                            "iddaa_odds", "iddaa_edge", "pick", "pick_odds", "edge", "stake",
+                            "model_kullanilan", "bilinen_takim"]
                 if c in out.columns]
         pct = {c: st.column_config.NumberColumn(format="%.1f%%") for c in
-               ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge"] if c in cols}
+               ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge", "iddaa_edge"] if c in cols}
         for c in pct:
             out[c] = out[c] * 100
         st.dataframe(out[cols], width='stretch', hide_index=True, column_config={
@@ -159,7 +184,13 @@ with tab_fx:
             "m_a": st.column_config.NumberColumn("Piyasa 2", format="%.1f%%"),
             "p_over25": st.column_config.NumberColumn("2.5 Üst", format="%.1f%%"),
             "p_btts": st.column_config.NumberColumn("KG Var", format="%.1f%%"),
-            "edge": st.column_config.NumberColumn("Edge", format="%.1f%%"),
+            "edge": st.column_config.NumberColumn("Edge (yurt dışı oran)", format="%.1f%%"),
+            "iddaa_h": st.column_config.NumberColumn("İddaa 1", format="%.2f"),
+            "iddaa_d": st.column_config.NumberColumn("İddaa X", format="%.2f"),
+            "iddaa_a": st.column_config.NumberColumn("İddaa 2", format="%.2f"),
+            "iddaa_pick": st.column_config.TextColumn("İddaa seçim"),
+            "iddaa_odds": st.column_config.NumberColumn("İddaa oran", format="%.2f"),
+            "iddaa_edge": st.column_config.NumberColumn("İddaa Edge", format="%.1f%%"),
             "pick_odds": st.column_config.NumberColumn("Oran", format="%.2f"),
             "stake": st.column_config.NumberColumn("Önerilen stake"),
             "bilinen_takim": st.column_config.CheckboxColumn("Takımlar tanıdık"),
