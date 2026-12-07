@@ -95,13 +95,20 @@ def save_ledger(df: pd.DataFrame) -> None:
         if _state["sha"]:
             body["sha"] = _state["sha"]
         try:
-            res = _gh("PUT", f"contents/{GH_FILE}", body)
-        except urllib.error.HTTPError as e:  # sha eskimiş -> bir kez tazele
-            if e.code not in (409, 422):
-                raise
-            body["sha"] = _gh("GET", f"contents/{GH_FILE}?ref={BRANCH}")["sha"]
-            res = _gh("PUT", f"contents/{GH_FILE}", body)
-        _state["sha"] = res["content"]["sha"]
+            try:
+                res = _gh("PUT", f"contents/{GH_FILE}", body)
+            except urllib.error.HTTPError as e:  # sha eskimiş -> bir kez tazele
+                if e.code not in (409, 422):
+                    raise
+                body["sha"] = _gh("GET", f"contents/{GH_FILE}?ref={BRANCH}")["sha"]
+                res = _gh("PUT", f"contents/{GH_FILE}", body)
+            _state["sha"] = res["content"]["sha"]
+            _state["note"] = "GitHub 'ledger' dalı (yazma tamam)"
+        except Exception as exc:
+            code = getattr(exc, "code", "")
+            print(f"[ledger] GitHub'a YAZILAMADI ({type(exc).__name__} {code}). "
+                  "Anahtarın 'Contents: Read and write' izni var mı? Kayıt kalıcı olmadı.")
+            _state.update(persistent=False, note=f"GitHub yazma HATASI ({code}) — kayıt kalıcı değil")
 
 
 # ------------------------------------------------------------- kayıt
