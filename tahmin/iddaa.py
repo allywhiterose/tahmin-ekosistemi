@@ -210,7 +210,8 @@ def match_fixtures(fixtures: pd.DataFrame, snap: Snapshot, max_hours: float = 36
     """fixtures: league, date, home, away. Her fikstüre en iyi iddaa maçını (ev+deplasman adı
     benzerliği >= eşik ve tarih farkı <= max_hours) atar; bir iddaa maçı yalnızca bir fikstüre gider.
     Döner: fixtures ile aynı sırada iddaa_* kolonları (eşleşmeyenlerde NaN)."""
-    cols = ["iddaa_h", "iddaa_d", "iddaa_a", "iddaa_margin", "iddaa_event_id", "iddaa_start_utc", "match_score"]
+    cols = ["iddaa_h", "iddaa_d", "iddaa_a", "iddaa_margin", "iddaa_event_id", "iddaa_start_utc", "match_score",
+            "iddaa_home", "iddaa_away"]
     out = pd.DataFrame(index=fixtures.index, columns=cols, dtype=object)
     if snap.events.empty or fixtures.empty:
         return out
@@ -232,7 +233,8 @@ def match_fixtures(fixtures: pd.DataFrame, snap: Snapshot, max_hours: float = 36
         used_e.add(ei)
         e = ev.loc[ei]
         out.loc[fi, cols] = [e["iddaa_h"], e["iddaa_d"], e["iddaa_a"], e["iddaa_margin"],
-                             e["event_id"], e["start_utc"], score / 2]
+                             e["event_id"], e["start_utc"], score / 2,
+                             e["home"], e["away"]]
     return out
 
 
@@ -249,6 +251,7 @@ def attach_iddaa(pred: pd.DataFrame, snap: Snapshot, min_edge: float = 0.03,
     for c in ["iddaa_h", "iddaa_d", "iddaa_a", "iddaa_margin", "match_score"]:
         out[c] = pd.to_numeric(m[c], errors="coerce")
     out["iddaa_start_utc"] = pd.to_datetime(m["iddaa_start_utc"], errors="coerce")
+    out["iddaa_home"], out["iddaa_away"] = m["iddaa_home"], m["iddaa_away"]
     out["iddaa_pick"] = None
     out["iddaa_odds"] = np.nan
     out["iddaa_edge"] = np.nan

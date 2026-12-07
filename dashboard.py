@@ -147,6 +147,14 @@ with tab_fx:
         else:
             c_a.error(f"iddaa oranı ALINAMADI ({snap.error}). Aşağıdaki oranlar iddaa DEĞİL, "
                       "football-data kaynaklı (yurt dışı bahisçi) oranlardır.")
+        if "iddaa_home" in pred.columns:
+            with st.expander("iddaa eşleşme kontrolü (yanlış eşleşme var mı?)"):
+                chk = pred[pred["iddaa_home"].notna()][["date", "home", "away", "iddaa_home", "iddaa_away",
+                                                         "match_score"]].copy()
+                chk["date"] = chk["date"].dt.strftime("%d.%m")
+                st.caption(f"{len(chk)}/{len(pred)} maç eşleşti. Soldaki adlar bizim veri, "
+                           "sağdakiler iddaa'daki adlar; aynı maç değilse bana söyle.")
+                st.dataframe(chk, hide_index=True, width='stretch')
         has_iddaa = "iddaa_h" in pred.columns and pred["iddaa_h"].notna().any()
         only_value = st.checkbox("Sadece value bet'ler", value=False)
         vcol = "iddaa_value" if has_iddaa else "value"
