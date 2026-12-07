@@ -48,24 +48,52 @@ if not dbs:
                "veya `python -m tahmin demo` (sentetik) çalıştır.")
     st.stop()
 default_i = dbs.index(env_db) if env_db in dbs else 0
-db = st.sidebar.selectbox("Veritabanı", dbs, index=default_i, format_func=lambda p: p.name)
+if len(dbs) > 1:
+    db = st.sidebar.selectbox("Veritabanı", dbs, index=default_i, format_func=lambda p: p.name)
+else:
+    db = dbs[0]
 if "demo" in db.name:
     st.sidebar.info("Demo DB: sentetik veri. Sonuçlar gerçek dünya hakkında bir şey söylemez.")
 
-st.sidebar.header("Model / strateji")
-half_life = st.sidebar.slider("Yarı ömür (gün)", 90, 900, 365, 15,
-                              help="Eski maçların ağırlığı bu sürede yarıya düşer.")
-model_choice = st.sidebar.selectbox(
-    "Model", ["Stack (piyasa+düzeltme)", "Dixon-Coles"],
-    help="Stack: piyasa olasılığını başlangıç alıp form/dinlenme/DC farkıyla küçük düzeltme yapar. "
-         "Dixon-Coles: sadece skorlardan öğrenir.")
+# --- Ayarlar: varsayılanlar sabit; değiştirmek için "Gelişmiş ayarlar" kutusunu bilerek açman gerekir
+DEFAULTS = {"s_half": 365, "s_model": "Stack (piyasa+düzeltme)", "s_blend": 0.0,
+            "s_edge": 0.03, "s_kelly": 0.25, "s_bank": 1000.0}
+for _k, _v in DEFAULTS.items():
+    st.session_state.setdefault(_k, _v)
+
+
+def _reset_settings():
+    for k, v in DEFAULTS.items():
+        st.session_state[k] = v
+
+
+with st.sidebar.expander("⚙️ Gelişmiş ayarlar (dokunmana gerek yok)", expanded=False):
+    st.caption("Varsayılanlar önerilen değerlerdir. Ne yaptığını bilmiyorsan değiştirme; "
+               "karıştırırsan aşağıdaki düğmeyle geri al.")
+    st.button("↩️ Varsayılana dön", on_click=_reset_settings, width="stretch")
+    half_life = st.slider("Unutma hızı (yarı ömür, gün)", 90, 900, step=15, key="s_half",
+                          help="Model eski maçları ne kadar çabuk unutsun. 365 = bir yıl önceki "
+                               "maç, yeni maçın yarısı kadar sayılır.")
+    model_choice = st.selectbox(
+        "Model", ["Stack (piyasa+düzeltme)", "Dixon-Coles"], key="s_model",
+        help="Stack: bahisçilerin oranını başlangıç alıp form ve dinlenmeyle küçük düzeltme yapar "
+             "(önerilen). Dixon-Coles: sadece skorlardan öğrenir.")
+    w_market = st.slider("Piyasaya güven (harman)", 0.0, 1.0, step=0.05, key="s_blend",
+                         help="Modelin tahminine bahisçilerin fikrini ne kadar karıştıralım. "
+                              "0 = sadece model. Stack için 0 bırak; Dixon-Coles'ta 0.5 civarı "
+                              "sahte 'fırsatları' azaltır.")
+    min_edge = st.slider("Min. avantaj (edge)", 0.0, 0.20, step=0.005, format="%.3f", key="s_edge",
+                         help="Bir bahsin 'değerli' sayılması için gereken en düşük beklenen getiri. "
+                              "0.03 = en az %3. Yükseltirsen daha az ama daha seçici liste çıkar.")
+    kelly_frac = st.slider("Bahis büyüklüğü temkini (Kelly oranı)", 0.05, 1.0, step=0.05, key="s_kelly",
+                           help="Önerilen bahis büyüklüğünün ne kadarını kullanalım. "
+                                "0.25 = temkinli (önerilen), 1.0 = çok riskli.")
+    bankroll = st.number_input("Toplam paran (sadece stake hesabı için)", 100.0, 1_000_000.0,
+                               step=100.0, key="s_bank",
+                               help="Sadece 'önerilen stake' sütununu hesaplamak için kullanılır; "
+                                    "hiçbir yere bağlı değil.")
 prob = "stack" if model_choice.startswith("Stack") else "dc"
-w_market = st.sidebar.slider("Piyasa harman ağırlığı", 0.0, 1.0, 0.0, 0.05,
-                             help="0 = sadece model, 1 = sadece piyasa. Dixon-Coles için 0.5 civarı sahte "
-                                  "'value'yu azaltır; Stack zaten piyasa çıpalıdır, 0 bırak.")
-min_edge = st.sidebar.slider("Min. edge", 0.0, 0.20, 0.03, 0.005, format="%.3f")
-kelly_frac = st.sidebar.slider("Kelly oranı", 0.05, 1.0, 0.25, 0.05)
-bankroll = st.sidebar.number_input("Bankroll", 100.0, 1_000_000.0, 1000.0, 100.0)
+st.sidebar.caption(f"Aktif: {model_choice} · min avantaj %{min_edge * 100:.1f} · Kelly {kelly_frac:g}")
 st.sidebar.caption("Bahis = para kaybı riski. Model piyasayı yenmeden gerçek parayla oynama.")
 
 mtime = db.stat().st_mtime
