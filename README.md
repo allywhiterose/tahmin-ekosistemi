@@ -37,6 +37,9 @@ Testler: `python -m pytest -q tests`
 | `tahmin/model.py` | Zaman ağırlıklı Dixon-Coles, analitik gradyan; 1X2, 2.5 üst, KG var, beklenen gol |
 | `tahmin/market.py` | Marj temizleme (power / orantısal), edge, kesirli Kelly, model-piyasa harmanı |
 | `tahmin/backtest.py` | Walk-forward (sızıntısız), log-loss/Brier/RPS, bahis simülasyonu, bootstrap ROI aralığı, CLV |
+| `tahmin/features.py` | Sızıntısız maç öncesi özellikler: şut bazlı form, dinlenme günü, ev/deplasman formu |
+| `tahmin/stacking.py` | Piyasa-çıpalı düzeltme modeli (log piyasa + ridge'li özellik düzeltmesi) |
+| `tahmin/refresh.py` | İndir + backtest tek komut (sunucu başlangıcında çalışır) |
 | `tahmin/predict.py` | Yaklaşan maçlar için tahmin + value bet |
 | `tahmin/synth.py` | Sentetik lig: hattı gerçek veri olmadan test etmek için |
 | `dashboard.py` | Streamlit: yaklaşan maçlar, backtest, takım güçleri |
@@ -50,9 +53,18 @@ Testler: `python -m pytest -q tests`
 3. **Harman ağırlığı**: modelin piyasadan gelen bilgiyi (sakatlık, kadro) kaçırdığı yerde sahte value'yu keser.
 4. Parametreleri backtest'te tarayıp en iyisini seçmek overfit'tir; seçtiğini yeni bir sezonda doğrula.
 
+## İki model
+
+- **Dixon-Coles:** sadece skorlardan öğrenir.
+- **Stack (piyasa+düzeltme):** `log(piyasa olasılığı)` başlangıç noktasıdır; form, dinlenme ve Dixon-Coles'un
+  piyasadan ayrıştığı yer, güçlü ridge ile küçük bir düzeltme olarak öğrenilir. Veri bir şey kanıtlamıyorsa
+  piyasayla aynı sonucu verir. Walk-forward: her adımda sadece geçmişle eğitilir.
+
+CLV artık yalnızca açılış ve kapanış oranı AYNI bahisçiden olan maçlarda hesaplanır (Pinnacle/Bet365/ortalama).
+
 ## Bilinen sınırlar (bir sonraki adımlar)
 
-- Model sadece skorlardan öğrenir: sakatlık, kadro, hakem, hava, motivasyon yok.
+- Sakatlık, kadro, hakem, hava, moral ve taraftar baskısı için veri yok (kadro/sakatlık için API anahtarı gerekir).
 - Lig başına ayrı model; ligler arası güç karşılaştırması yok.
 - Çok yeni/yükselen takımlar lig ortalaması varsayılır (`bilinen_takim` sütunu uyarır).
 - Sadece 1X2 üzerinden value; üst/alt ve KG için oran verisi eklenebilir (football-data'da `B365>2.5` vb.).

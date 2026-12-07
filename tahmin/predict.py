@@ -5,8 +5,10 @@ import numpy as np
 import pandas as pd
 
 from . import market
-from .data import load_matches
+from .data import connect, load_matches
+from .features import KEYS, build_features
 from .model import DixonColes
+from .stacking import STACK_COLS, fit_from_backtest
 
 
 def fit_league_models(matches: pd.DataFrame, as_of=None, half_life: float = 365.0,
@@ -20,10 +22,20 @@ def fit_league_models(matches: pd.DataFrame, as_of=None, half_life: float = 365.
     return models
 
 
+def _load_backtest(db) -> pd.DataFrame:
+    with connect(db) as con:
+        try:
+            return pd.read_sql("SELECT * FROM backtest", con, parse_dates=["date"])
+        except Exception:
+            return pd.DataFrame()
+
+
 def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
                      half_life: float = 365.0, w_market: float = 0.0, min_edge: float = 0.03,
                      devig_method: str = "power", kelly_frac: float = 0.25, kelly_cap: float = 0.05,
-                     odds_prefix: str = "odds") -> pd.DataFrame:
+                     odds_prefix: str = "odds", prob: str = "stack") -> pd.DataFrame:
+    """prob='stack': piyasa+düzeltme (backtest tablosu varsa), yoksa Dixon-Coles'a düşer.
+    Döndürülen 'model_kullanilan' kolonu hangisinin kullanıldığını söyler."""
     matches = load_matches(db, leagues=leagues)
     fixtures = load_matches(db, "fixtures", leagues)
     if matches.empty or fixtures.empty:
@@ -38,17 +50,50 @@ def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
         if m is None:
             continue
         pred = m.predict(r.home, r.away)
-        rec = {"league": r.league, "date": r.date, "home": r.home, "away": r.away, **pred,
-               "bilinen_takim": r.home in m._idx and r.away in m._idx}
-        base = np.array([r.odds_h, r.odds_d, r.odds_a], dtype=float)
-        bet = np.array([getattr(r, f"{odds_prefix}_h"), getattr(r, f"{odds_prefix}_d"),
-                        getattr(r, f"{odds_prefix}_a")], dtype=float)
+        rows.append({"league": r.league, "date": r.date, "home": r.home, "away": r.away, **pred,
+                     "bilinen_takim": r.home in m._idx and r.away in m._idx,
+                     "odds_h": r.odds_h, "odds_d": r.odds_d, "odds_a": r.odds_a,
+                     "bet_h": getattr(r, f"{odds_prefix}_h"), "bet_d": getattr(r, f"{odds_prefix}_d"),
+                     "bet_a": getattr(r, f"{odds_prefix}_a"), "res": None})
+    if not rows:
+        return pd.DataFrame()
+    df = pd.DataFrame(rows)
+
+    # --- piyasa+düzeltme modeli (backtest tablosundan eğitilir)
+    df["model_kullanilan"] = "Dixon-Coles"
+    for c in STACK_COLS:
+        df[c] = np.nan
+    if prob == "stack":
+        stacker = fit_from_backtest(_load_backtest(db))
+        if stacker is not None:
+            allm = pd.concat([matches, fixtures], ignore_index=True)
+            feats = build_features(allm)
+            tmp = df.merge(feats, on=KEYS, how="left")
+            ok = tmp[["odds_h", "odds_d", "odds_a"]].notna().all(axis=1).to_numpy()
+            if ok.any():
+                sp = stacker.predict(tmp[ok])
+                idx = df.index[ok]
+                df.loc[idx, STACK_COLS] = sp
+                df.loc[idx, "model_kullanilan"] = "Stack"
+
+    out = []
+    for r in df.to_dict("records"):
+        base = np.array([r["odds_h"], r["odds_d"], r["odds_a"]], dtype=float)
+        bet = np.array([r["bet_h"], r["bet_d"], r["bet_a"]], dtype=float)
+        rec = {k: r[k] for k in ["league", "date", "home", "away", "p_h", "p_d", "p_a", "p_over25",
+                                 "p_btts", "xg_h", "xg_a", "bilinen_takim", "model_kullanilan"]}
+        if r["model_kullanilan"] == "Stack":
+            rec.update({"s_h": r["s_h"], "s_d": r["s_d"], "s_a": r["s_a"]})
         if np.isnan(base).any() or np.isnan(bet).any():
-            rows.append(rec)
+            out.append(rec)
             continue
-        p_model = np.array([pred["p_h"], pred["p_d"], pred["p_a"]])
+        if r["model_kullanilan"] == "Stack":
+            p = np.array([r["s_h"], r["s_d"], r["s_a"]])
+        else:
+            p = np.array([r["p_h"], r["p_d"], r["p_a"]])
         p_mkt = market.devig(base, devig_method)
-        p = market.blend(p_model, p_mkt, w_market) if w_market > 0 else p_model
+        if w_market > 0 and r["model_kullanilan"] != "Stack":
+            p = market.blend(p, p_mkt, w_market)
         ev = p * bet - 1
         k = int(ev.argmax())
         rec.update({
@@ -59,5 +104,5 @@ def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
             "kelly": float(market.kelly_fraction(p[k], bet[k], kelly_frac, kelly_cap)),
             "value": bool(ev[k] >= min_edge),
         })
-        rows.append(rec)
-    return pd.DataFrame(rows).sort_values(["date", "league"]).reset_index(drop=True)
+        out.append(rec)
+    return pd.DataFrame(out).sort_values(["date", "league"]).reset_index(drop=True)

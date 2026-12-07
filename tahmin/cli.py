@@ -25,29 +25,40 @@ def cmd_update(a):
 
 
 def _report_backtest(bt: pd.DataFrame, a) -> None:
+    def verdict(st):
+        lo, hi = st["ll_diff"] - 1.96 * st["ll_diff_se"], st["ll_diff"] + 1.96 * st["ll_diff_se"]
+        txt = ("piyasadan İSTATİSTİKSEL OLARAK daha iyi" if hi < 0 else
+               "piyasadan istatistiksel olarak daha KÖTÜ" if lo > 0 else "farkı anlamlı değil")
+        return f"{st['ll_diff']:+.4f} (%95 GA {lo:+.4f} .. {hi:+.4f}) -> {txt}"
+
     table, stats = bt_mod.evaluate(bt)
     print("\n=== Olasılık kalitesi (düşük = iyi) ===")
     print(table.round(4).to_string(index=False))
-    lo = stats["ll_diff"] - 1.96 * stats["ll_diff_se"]
-    hi = stats["ll_diff"] + 1.96 * stats["ll_diff_se"]
-    verdict = ("model piyasadan İSTATİSTİKSEL OLARAK daha iyi" if hi < 0 else
-               "model piyasadan istatistiksel olarak daha KÖTÜ" if lo > 0 else
-               "fark istatistiksel olarak anlamlı değil")
-    print(f"\nModel - kapanış piyasası log-loss farkı: {stats['ll_diff']:+.4f} "
-          f"(%95 GA {lo:+.4f} .. {hi:+.4f}, n={stats['n']}) -> {verdict}")
+    print(f"\nDixon-Coles - kapanış piyasası log-loss farkı: {verdict(stats)}")
+    if "stack" in stats:
+        print(f"Stack - kapanış piyasası log-loss farkı:        {verdict(stats['stack'])}")
 
-    cols = ["harman_w", "min_edge", "n_bets", "roi", "roi_lo", "roi_hi", "avg_clv", "max_drawdown"]
+    cols = ["harman_w", "min_edge", "n_bets", "roi", "roi_lo", "roi_hi", "avg_clv", "n_clv", "max_drawdown"]
+    has_stack = "stack" in stats
     for lg in sorted(bt["league"].unique()):
         sub = bt[bt["league"] == lg]
         t, s = bt_mod.evaluate(sub)
-        m, mk = t.iloc[0]["logloss"], t.iloc[1]["logloss"]
-        print(f"\n=== {lg}: model logloss {m:.4f} vs kapanış piyasası {mk:.4f} "
-              f"(fark {s['ll_diff']:+.4f} ± {1.96 * s['ll_diff_se']:.4f}) ===")
+        ll = dict(zip(t["yontem"], t["logloss"]))
+        line = (f"\n=== {lg}: DC {ll['Dixon-Coles']:.4f}"
+                + (f" | Stack {ll['Stack (piyasa+düzeltme)']:.4f}" if "Stack (piyasa+düzeltme)" in ll else "")
+                + f" | kapanış piyasası {ll['Piyasa (kapanış)']:.4f} ===")
+        print(line)
         print("Bahis simülasyonu (1 birim sabit bahis; ROI = bahis başına getiri)")
-        sw = bt_mod.sweep(sub, edges=(0.03, 0.05, 0.08), blends=(0.0, 0.5))
-        print(sw[cols].round(3).to_string(index=False))
+        sw = bt_mod.sweep(sub, edges=(0.03, 0.05), blends=(0.0, 0.5))
+        sw.insert(0, "model", "DC")
+        parts = [sw]
+        if has_stack:
+            sw2 = bt_mod.sweep(sub, edges=(0.0, 0.02, 0.05), blends=(0.0,), prob="stack")
+            sw2.insert(0, "model", "Stack")
+            parts.append(sw2)
+        print(pd.concat(parts)[["model"] + cols].round(3).to_string(index=False))
     print("\nNot: ROI güven aralığı (roi_lo..roi_hi) 0'ı içeriyorsa sonuç şanstan ayırt edilemez. "
-          "avg_clv > 0 ve kalıcıysa asıl işaret odur.")
+          "avg_clv > 0 ve kalıcıysa asıl işaret odur (n_clv = CLV'si hesaplanabilen bahis sayısı).")
 
 
 def cmd_backtest(a):
@@ -67,12 +78,13 @@ def cmd_backtest(a):
 
 def cmd_predict(a):
     df = predict.predict_fixtures(a.db, _leagues(a.leagues) if a.leagues else None,
-                                  half_life=a.half_life, w_market=a.blend, min_edge=a.min_edge)
+                                  half_life=a.half_life, w_market=a.blend, min_edge=a.min_edge,
+                                  prob=a.prob)
     if df.empty:
         raise SystemExit("Yaklaşan maç yok. Önce: python -m tahmin update")
     show = df[df.get("value", False) == True] if a.only_value else df  # noqa: E712
     cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "pick", "pick_odds",
-                        "edge", "kelly"] if c in show.columns]
+                        "edge", "kelly", "model_kullanilan"] if c in show.columns]
     print(show[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
 
@@ -115,6 +127,7 @@ def main(argv=None):
     p.add_argument("--blend", type=float, default=0.5, help="piyasa harman ağırlığı 0..1")
     p.add_argument("--min-edge", type=float, default=0.03)
     p.add_argument("--only-value", action="store_true")
+    p.add_argument("--prob", choices=["stack", "dc"], default="stack", help="kullanılacak model")
     p.set_defaults(fn=cmd_predict)
 
     p = sub.add_parser("refresh", parents=[common], help="indir + backtest (sunucu için)")

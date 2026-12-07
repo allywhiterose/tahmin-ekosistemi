@@ -86,7 +86,12 @@ def generate(
                 eps_c = 0.2 * eps_o + rng.normal(0, close_noise, 3)
                 o_open = _odds_from_logp(lp + eps_o, margin)
                 o_close = _odds_from_logp(lp + eps_c, margin)
+                sot_h, sot_a = rng.poisson(2.3 * lam + 1.0), rng.poisson(2.3 * mu + 1.0)
                 rows.append({
+                    "h_sot": sot_h, "a_sot": sot_a,
+                    "h_shots": sot_h + rng.poisson(5.0), "a_shots": sot_a + rng.poisson(5.0),
+                    "h_corn": rng.poisson(5.5), "a_corn": rng.poisson(4.5),
+                    "book_open": "PS", "book_close": "PSC",
                     "league": league, "season": season, "date": md_date,
                     "home": names[h], "away": names[a], "hg": hg, "ag": ag,
                     "res": "H" if hg > ag else ("A" if hg < ag else "D"),
@@ -105,6 +110,8 @@ def generate(
                 eps_o = rng.normal(0, open_noise, 3) if open_noise > 0 else np.zeros(3)
                 o = _odds_from_logp(lp + eps_o, margin)
                 fixtures.append({
+                    "h_sot": np.nan, "a_sot": np.nan, "h_shots": np.nan, "a_shots": np.nan,
+                    "h_corn": np.nan, "a_corn": np.nan, "book_open": "PS", "book_close": "",
                     "league": league, "season": "fixture", "date": fx_date,
                     "home": names[h], "away": names[a], "hg": np.nan, "ag": np.nan, "res": None,
                     "odds_h": o[0], "odds_d": o[1], "odds_a": o[2],

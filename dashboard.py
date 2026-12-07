@@ -55,8 +55,14 @@ if "demo" in db.name:
 st.sidebar.header("Model / strateji")
 half_life = st.sidebar.slider("Yarı ömür (gün)", 90, 900, 365, 15,
                               help="Eski maçların ağırlığı bu sürede yarıya düşer.")
-w_market = st.sidebar.slider("Piyasa harman ağırlığı", 0.0, 1.0, 0.5, 0.05,
-                             help="0 = sadece model, 1 = sadece piyasa. Yüksek değer sahte 'value'yu azaltır.")
+model_choice = st.sidebar.selectbox(
+    "Model", ["Stack (piyasa+düzeltme)", "Dixon-Coles"],
+    help="Stack: piyasa olasılığını başlangıç alıp form/dinlenme/DC farkıyla küçük düzeltme yapar. "
+         "Dixon-Coles: sadece skorlardan öğrenir.")
+prob = "stack" if model_choice.startswith("Stack") else "dc"
+w_market = st.sidebar.slider("Piyasa harman ağırlığı", 0.0, 1.0, 0.0, 0.05,
+                             help="0 = sadece model, 1 = sadece piyasa. Dixon-Coles için 0.5 civarı sahte "
+                                  "'value'yu azaltır; Stack zaten piyasa çıpalıdır, 0 bırak.")
 min_edge = st.sidebar.slider("Min. edge", 0.0, 0.20, 0.03, 0.005, format="%.3f")
 kelly_frac = st.sidebar.slider("Kelly oranı", 0.05, 1.0, 0.25, 0.05)
 bankroll = st.sidebar.number_input("Bankroll", 100.0, 1_000_000.0, 1000.0, 100.0)
@@ -66,9 +72,9 @@ mtime = db.stat().st_mtime
 
 
 @st.cache_data(show_spinner="Tahminler hesaplanıyor...")
-def get_predictions(db_path: str, _mtime: float, half_life, w_market, min_edge, kelly_frac):
+def get_predictions(db_path: str, _mtime: float, half_life, w_market, min_edge, kelly_frac, prob):
     return predict.predict_fixtures(db_path, half_life=half_life, w_market=w_market,
-                                    min_edge=min_edge, kelly_frac=kelly_frac)
+                                    min_edge=min_edge, kelly_frac=kelly_frac, prob=prob)
 
 
 @st.cache_data
@@ -92,7 +98,7 @@ tab_fx, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Backtest", "Takım güç
 
 # ----------------------------------------------------------- yaklaşan maçlar
 with tab_fx:
-    pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac)
+    pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac, prob)
     if pred.empty:
         st.info("Yaklaşan maç bulunamadı. `python -m tahmin update` ile fixtures'ı güncelle.")
     else:
@@ -100,11 +106,16 @@ with tab_fx:
         view = pred[pred.get("value", False) == True] if only_value else pred  # noqa: E712
         st.caption(f"{len(view)} maç · value = harmanlı olasılık × oran − 1 ≥ {min_edge:.1%}")
         out = view.copy()
+        if "s_h" in out.columns:  # Stack kullanılan satırlarda gösterilen olasılık = Stack olasılığı
+            mk = out["model_kullanilan"] == "Stack"
+            for a_, b_ in (("p_h", "s_h"), ("p_d", "s_d"), ("p_a", "s_a")):
+                out.loc[mk, a_] = out.loc[mk, b_]
         out["date"] = out["date"].dt.strftime("%d.%m %a")
         if "kelly" in out:
             out["stake"] = (out["kelly"] * bankroll).round(0)
         cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a",
-                            "p_over25", "p_btts", "pick", "pick_odds", "edge", "stake", "bilinen_takim"]
+                            "p_over25", "p_btts", "pick", "pick_odds", "edge", "stake", "model_kullanilan",
+                            "bilinen_takim"]
                 if c in out.columns]
         pct = {c: st.column_config.NumberColumn(format="%.1f%%") for c in
                ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge"] if c in cols}
@@ -143,15 +154,16 @@ with tab_bt:
             st.subheader("Olasılık kalitesi")
             st.dataframe(table.round(4), hide_index=True, width='stretch')
         with c2:
-            lo = stats["ll_diff"] - 1.96 * stats["ll_diff_se"]
-            hi = stats["ll_diff"] + 1.96 * stats["ll_diff_se"]
-            st.metric("Model − kapanış piyasası (log-loss)", f"{stats['ll_diff']:+.4f}",
-                      help="Negatif = model piyasadan iyi. Piyasayı yenmek zordur.")
-            st.caption(f"%95 GA: {lo:+.4f} .. {hi:+.4f}  ·  n = {stats['n']}")
+            for label, stt in [("Dixon-Coles", stats)] + ([("Stack", stats["stack"])] if "stack" in stats else []):
+                lo = stt["ll_diff"] - 1.96 * stt["ll_diff_se"]
+                hi = stt["ll_diff"] + 1.96 * stt["ll_diff_se"]
+                st.metric(f"{label} − kapanış piyasası (log-loss)", f"{stt['ll_diff']:+.4f}",
+                          help="Negatif = model piyasadan iyi. Piyasayı yenmek zordur.")
+                st.caption(f"%95 GA: {lo:+.4f} .. {hi:+.4f}  ·  n = {stt['n']}")
 
         st.subheader("Bahis simülasyonu")
         bets, s = bt_mod.simulate_bets(sub, min_edge=min_edge, w_market=w_market,
-                                       kelly_frac=kelly_frac)
+                                       kelly_frac=kelly_frac, prob=prob)
         if bets.empty:
             st.info("Bu ayarlarla hiç bahis oluşmadı. Min. edge'i düşür.")
         else:
@@ -159,17 +171,19 @@ with tab_bt:
             m1.metric("Bahis sayısı", s["n_bets"])
             m2.metric("ROI", f"{s['roi']:+.1%}", help=f"%95 GA {s['roi_lo']:+.1%} .. {s['roi_hi']:+.1%}")
             m3.metric("Ort. CLV", "–" if pd.isna(s["avg_clv"]) else f"{s['avg_clv']:+.1%}",
-                      help="Oynadığın oran / kapanış oranı − 1. Kalıcı pozitif CLV gerçek edge'in en güvenilir işareti.")
+                      help="Oynadığın oran / kapanış oranı − 1 (aynı bahisçinin açılış ve kapanışı). "
+                           "Kalıcı pozitif CLV gerçek edge'in en güvenilir işareti.")
             m4.metric("Maks. düşüş", f"{s['max_drawdown']:.0%}")
             m5.metric("Kelly bankroll", f"{s['bankroll_end']:.0f}", help="Başlangıç 100")
             st.caption(f"ROI %95 güven aralığı: {s['roi_lo']:+.1%} .. {s['roi_hi']:+.1%}. "
-                       "Aralık 0'ı içeriyorsa kâr/zarar şanstan ayırt edilemez.")
+                       "Aralık 0'ı içeriyorsa kâr/zarar şanstan ayırt edilemez. "
+                       f"CLV {s['n_clv']} bahiste hesaplandı.")
             curve = bets.assign(birikimli_kar=bets["profit"].cumsum()).set_index("date")["birikimli_kar"]
             st.line_chart(curve)
             st.line_chart(bets.set_index("date")["bankroll"])
 
         with st.expander("Parametre taraması (harman × min edge)"):
-            sw = bt_mod.sweep(sub)
+            sw = bt_mod.sweep(sub, prob=prob)
             st.dataframe(sw[["harman_w", "min_edge", "n_bets", "roi", "roi_lo", "roi_hi", "avg_clv",
                              "max_drawdown"]].round(3), hide_index=True, width='stretch')
             st.caption("Çok kombinasyon deneyip en iyisini seçmek overfit'tir. "

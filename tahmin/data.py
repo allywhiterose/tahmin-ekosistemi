@@ -28,22 +28,35 @@ _ODDS_MAP = {
     "best": ["Max", "MaxC"],
 }
 
+# ek maç istatistikleri (football-data kolonları)
+STAT_MAP = {"h_shots": "HS", "a_shots": "AS", "h_sot": "HST", "a_sot": "AST",
+            "h_corn": "HC", "a_corn": "AC"}
+
 MATCH_COLS = (
     ["league", "season", "date", "home", "away", "hg", "ag", "res"]
     + [f"{p}_{o}" for p in _ODDS_MAP for o in "hda"]
+    + list(STAT_MAP)
+    + ["book_open", "book_close"]
 )
 
 
-def _pick_odds(raw: pd.DataFrame, prefixes: list[str], outcome: str) -> pd.Series:
-    """Öncelik sırasına göre ilk dolu oranı al (satır bazında)."""
-    out = pd.Series(np.nan, index=raw.index, dtype=float)
+def _pick_odds_row(raw: pd.DataFrame, prefixes: list[str]):
+    """Her satır için H/D/A'nın ÜÇÜ de dolu olan ilk bahisçiyi seçer (karışık kaynak olmasın).
+    Döner: (n,3) oran dizisi, satır başına kaynak öneki."""
+    n = len(raw)
+    out = np.full((n, 3), np.nan)
+    src = np.full(n, "", dtype=object)
+    done = np.zeros(n, dtype=bool)
     for p in prefixes:
-        col = f"{p}{outcome}"
-        if col in raw.columns:
-            vals = pd.to_numeric(raw[col], errors="coerce")
-            out = out.fillna(vals)
-    out[out <= 1.0] = np.nan
-    return out
+        cols = [f"{p}H", f"{p}D", f"{p}A"]
+        if not all(c in raw.columns for c in cols):
+            continue
+        vals = raw[cols].apply(pd.to_numeric, errors="coerce").to_numpy(dtype=float)
+        ok = (vals > 1.0).all(axis=1) & ~done
+        out[ok] = vals[ok]
+        src[ok] = p
+        done |= ok
+    return out, src
 
 
 def normalize(raw: pd.DataFrame, league: str, season: str) -> pd.DataFrame:
@@ -66,8 +79,15 @@ def normalize(raw: pd.DataFrame, league: str, season: str) -> pd.DataFrame:
         np.where(df["hg"] > df["ag"], "H", np.where(df["hg"] < df["ag"], "A", "D")),
     )
     for target, prefixes in _ODDS_MAP.items():
-        for outcome, letter in (("H", "h"), ("D", "d"), ("A", "a")):
-            df[f"{target}_{letter}"] = _pick_odds(raw, prefixes, outcome)
+        vals, src = _pick_odds_row(raw, prefixes)
+        for i, letter in enumerate("hda"):
+            df[f"{target}_{letter}"] = vals[:, i]
+        if target == "odds":
+            df["book_open"] = src
+        elif target == "close":
+            df["book_close"] = src
+    for tgt, col in STAT_MAP.items():
+        df[tgt] = pd.to_numeric(raw[col], errors="coerce") if col in raw.columns else np.nan
     df = df.dropna(subset=["date"])
     return df[MATCH_COLS].reset_index(drop=True)
 
