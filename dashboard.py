@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from tahmin import backtest as bt_mod
-from tahmin import data, iddaa, predict
+from tahmin import coupon, data, iddaa, predict
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -122,7 +122,8 @@ def get_ratings(db_path: str, _mtime: float, league: str, half_life: float):
     return models[league].ratings() if league in models else pd.DataFrame()
 
 
-tab_fx, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Backtest", "Takım güçleri"])
+tab_fx, tab_kp, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Backtest", "Takım güçleri"])
+pred_iddaa = None
 
 # ----------------------------------------------------------- yaklaşan maçlar
 with tab_fx:
@@ -155,6 +156,7 @@ with tab_fx:
                 st.caption(f"{len(chk)}/{len(pred)} maç eşleşti. Soldaki adlar bizim veri, "
                            "sağdakiler iddaa'daki adlar; aynı maç değilse bana söyle.")
                 st.dataframe(chk, hide_index=True, width='stretch')
+        pred_iddaa = pred if snap.ok else None
         has_iddaa = "iddaa_h" in pred.columns and pred["iddaa_h"].notna().any()
         only_value = st.checkbox("Sadece value bet'ler", value=False)
         vcol = "iddaa_value" if has_iddaa else "value"
@@ -270,4 +272,33 @@ with tab_rt:
         else:
             st.dataframe(r.round(3), hide_index=True, width='stretch')
             st.bar_chart(r.set_index("takim")["genel"])
-            st.caption("hucum: atılan gol gücü · savunma: yüksek = az gol yer · genel = toplam.")
+            st.caption("hucum: atılan gol gücü · savunma: yüksek = az gol yer · genel = toplam.")# ----------------------------------------------------------------- kupon
+with tab_kp:
+    if pred_iddaa is None or "iddaa_edge" not in pred_iddaa.columns:
+        st.info("Kupon için canlı iddaa oranı gerekiyor; şu an alınamadı.")
+    else:
+        legs_n = st.radio("En fazla kaç maç?", [1, 2, 3, 4], index=2, horizontal=True,
+                          help="Her ek maç iddaa'nın ~%20 marjını tekrar öder; az maç = daha az kayıp.")
+        c = coupon.build_coupon(pred_iddaa, legs_n, min_edge, bankroll=bankroll, kelly_frac=kelly_frac)
+        if c["n"] == 0:
+            st.warning("Şu an uygun value bacak yok, kupon önerilmiyor. Zorla kupon yapmak zararı garantiler.")
+        else:
+            show = c["legs"][["date", "league", "home", "away", "secim", "iddaa_odds", "pick_p",
+                              "iddaa_edge"]].copy()
+            show["date"] = show["date"].dt.strftime("%d.%m %a")
+            show["pick_p"] *= 100
+            show["iddaa_edge"] *= 100
+            st.dataframe(show, hide_index=True, width="stretch", column_config={
+                "iddaa_odds": st.column_config.NumberColumn("Oran", format="%.2f"),
+                "pick_p": st.column_config.NumberColumn("Model olasılığı", format="%.0f%%"),
+                "iddaa_edge": st.column_config.NumberColumn("Edge", format="%+.1f%%")})
+            k1, k2, k3, k4 = st.columns(4)
+            k1.metric("Toplam oran", f"{c['odds']:.2f}")
+            k2.metric("Birleşik olasılık", f"%{c['p'] * 100:.1f}")
+            k3.metric("Beklenen değer", f"%{c['ev'] * 100:+.1f}")
+            k4.metric("Önerilen stake", f"{c['stake']:.0f}")
+        st.caption("Beklenen değer, maçların bağımsız olduğu ve model olasılıklarının doğru olduğu varsayımıyla "
+                   "hesaplanır. Model henüz piyasayı yendiğini kanıtlamadı (Backtest sekmesine bak). "
+                   "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır.")
+
+

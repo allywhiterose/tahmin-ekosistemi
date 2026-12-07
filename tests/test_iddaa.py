@@ -74,3 +74,18 @@ def test_attach_value_uses_iddaa_odds():
                          "model_kullanilan": ["Dixon-Coles"]})
     r = iddaa.attach_iddaa(pred, snap, min_edge=0.03).iloc[0]
     assert r["iddaa_pick"] == "H" and abs(r["iddaa_edge"] - (0.60 * 2.10 - 1)) < 1e-9 and r["iddaa_value"]
+
+
+def test_coupon_filters_and_math():
+    from tahmin import coupon
+    snap = iddaa.parse_events(PAYLOAD, CONFIG, None, NOW)
+    pred = pd.DataFrame({"league": ["T1", "E0"],
+                         "date": [pd.Timestamp("2026-12-07"), pd.Timestamp("2026-12-08")],
+                         "home": ["Galatasaray", "Man United"], "away": ["Fenerbahce", "Arsenal"],
+                         "p_h": [0.60, 0.40], "p_d": [0.22, 0.25], "p_a": [0.18, 0.35],
+                         "model_kullanilan": ["Dixon-Coles"] * 2, "bilinen_takim": [True, True]})
+    a = iddaa.attach_iddaa(pred, snap)
+    c = coupon.build_coupon(a, max_legs=3, min_edge=0.03, max_edge=0.30)
+    assert c["n"] >= 1 and abs(c["odds"] - c["legs"]["iddaa_odds"].prod()) < 1e-9
+    assert abs(c["ev"] - (c["p"] * c["odds"] - 1)) < 1e-9
+    assert coupon.build_coupon(a, min_edge=0.5)["n"] == 0

@@ -112,6 +112,28 @@ def cmd_iddaa(a):
             print("[iddaa] ham veri çekilemedi:", type(exc).__name__, exc)
 
 
+def cmd_kupon(a):
+    from . import coupon, iddaa
+    pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge)
+    if pred.empty:
+        raise SystemExit("[kupon] tahmin yok (fikstür/veri eksik)")
+    snap = iddaa.get_snapshot(force=True)
+    if not snap.ok:
+        raise SystemExit(f"[kupon] iddaa verisi alınamadı: {snap.error}")
+    pred = iddaa.attach_iddaa(pred, snap, a.min_edge)
+    n_m = int(pred["iddaa_h"].notna().sum())
+    print(f"[kupon] model {len(pred)} maç | iddaa eşleşen {n_m} | kaynak {snap.fetched_at:%H:%M}Z")
+    for r in pred[pred["iddaa_h"].notna()].head(40).itertuples():
+        print(f"[kupon] eşleşme {r.date:%d.%m} {r.home} - {r.away} <=> {r.iddaa_home} - {r.iddaa_away} "
+              f"| model_kul={r.model_kullanilan} | iddaa {r.iddaa_h:.2f}/{r.iddaa_d:.2f}/{r.iddaa_a:.2f} "
+              f"| en iyi {r.iddaa_pick} edge {r.iddaa_edge:+.3f}")
+    c = coupon.build_coupon(pred, a.legs, a.min_edge)
+    print("[kupon] === ÖNERİLEN KUPON ===")
+    print(coupon.format_coupon(c))
+    cand = coupon.candidate_legs(pred, a.min_edge)
+    print(f"[kupon] aday value bacak sayısı: {len(cand)}")
+
+
 def cmd_demo(a):
     """İnternetsiz demo: E0 = adil piyasa, T1 = hatalı (sömürülebilir) açılış oranları."""
     print("Sentetik veri üretiliyor...")
@@ -158,6 +180,11 @@ def main(argv=None):
     p.add_argument("--seasons", type=int, default=6)
     p.set_defaults(fn=lambda a: __import__("tahmin.refresh", fromlist=["refresh"]).refresh(
         a.db, _leagues(a.leagues), a.seasons))
+
+    p = sub.add_parser("kupon", parents=[common], help="iddaa oranlarıyla kupon öner")
+    p.add_argument("--legs", type=int, default=3)
+    p.add_argument("--min-edge", type=float, default=0.03)
+    p.set_defaults(fn=cmd_kupon)
 
     p = sub.add_parser("iddaa", help="iddaa bülten erişim tanısı")
     p.set_defaults(fn=cmd_iddaa)
