@@ -6,7 +6,7 @@ import argparse
 import pandas as pd
 
 from . import backtest as bt_mod
-from . import data, predict, synth
+from . import coupon, data, predict, synth
 from .config import DEFAULT_DB, DEFAULT_LEAGUES, DEMO_DB, LEAGUES, last_seasons
 
 pd.set_option("display.width", 200)
@@ -134,6 +134,32 @@ def cmd_kupon(a):
     print(f"[kupon] aday value bacak sayısı: {len(cand)}")
 
 
+def cmd_gunluk(a):
+    """Günlük döngü: sonuçlandır -> tahminleri kaydet -> kupon kur -> kaydet -> karne yaz."""
+    from datetime import datetime, timedelta, timezone
+    from . import iddaa, paper
+    led = paper.load_ledger()
+    print(f"[gunluk] depolama: {paper._state['note']} | mevcut kayıt: {len(led)}")
+    matches = data.load_matches(a.db)
+    led = paper.settle(led, matches)
+    pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge)
+    if pred.empty:
+        print("[gunluk] tahmin yok (fikstür/veri eksik)")
+    else:
+        snap = iddaa.get_snapshot(force=True)
+        pred = iddaa.attach_iddaa(pred, snap, a.min_edge) if snap.ok else pred
+        print(f"[gunluk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
+        led = paper.record(led, pred)
+        today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")  # Türkiye günü
+        if snap.ok:
+            led, c = paper.make_daily_coupon(led, pred, today, a.legs, a.min_edge)
+            print("[gunluk] bugünün kuponu:", "yeni kuruldu" if c else "yok / zaten vardı")
+            if c:
+                print(coupon.format_coupon(c).replace("\n", "\n[gunluk] "))
+    paper.save_ledger(led)
+    print("[gunluk] " + paper.format_report(paper.report(led)).replace("\n", "\n[gunluk] "))
+
+
 def cmd_demo(a):
     """İnternetsiz demo: E0 = adil piyasa, T1 = hatalı (sömürülebilir) açılış oranları."""
     print("Sentetik veri üretiliyor...")
@@ -185,6 +211,11 @@ def main(argv=None):
     p.add_argument("--legs", type=int, default=3)
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_kupon)
+
+    p = sub.add_parser("gunluk", parents=[common], help="paper trading: kaydet, sonuçlandır, karne")
+    p.add_argument("--legs", type=int, default=3)
+    p.add_argument("--min-edge", type=float, default=0.03)
+    p.set_defaults(fn=cmd_gunluk)
 
     p = sub.add_parser("iddaa", help="iddaa bülten erişim tanısı")
     p.set_defaults(fn=cmd_iddaa)

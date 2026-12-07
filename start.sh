@@ -4,7 +4,7 @@
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 mkdir -p data
 ( python -u -m tahmin iddaa 2>&1 | sed -u 's/^/[iddaa-tani] /' ) &
-( python -u -m tahmin refresh 2>&1 | sed -u 's/^/[refresh] /'; python -u -m tahmin kupon 2>&1 | sed -u 's/^/[kupon-log] /' ) &
+( python -u -m tahmin refresh 2>&1 | sed -u 's/^/[refresh] /'; python -u -m tahmin gunluk 2>&1 | sed -u 's/^/[gunluk-log] /' ) &
 exec streamlit run dashboard.py \
   --server.port "${PORT:-8501}" --server.address 0.0.0.0 \
   --server.headless true --browser.gatherUsageStats false

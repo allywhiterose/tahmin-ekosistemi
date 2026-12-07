@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from tahmin import backtest as bt_mod
-from tahmin import coupon, data, iddaa, predict
+from tahmin import coupon, data, iddaa, paper, predict
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -122,7 +122,7 @@ def get_ratings(db_path: str, _mtime: float, league: str, half_life: float):
     return models[league].ratings() if league in models else pd.DataFrame()
 
 
-tab_fx, tab_kp, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Backtest", "Takım güçleri"])
+tab_fx, tab_kp, tab_kr, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Karne", "Backtest", "Takım güçleri"])
 pred_iddaa = None
 
 # ----------------------------------------------------------- yaklaşan maçlar
@@ -300,5 +300,30 @@ with tab_kp:
         st.caption("Beklenen değer, maçların bağımsız olduğu ve model olasılıklarının doğru olduğu varsayımıyla "
                    "hesaplanır. Model henüz piyasayı yendiğini kanıtlamadı (Backtest sekmesine bak). "
                    "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır.")
+
+# ------------------------------------------------------------------ karne
+with tab_kr:
+    st.caption("Sistem, sen oynasan da oynamasan da her gün kendi tahminlerini ve kuponunu kaydeder, "
+               "maç bitince sonuçlandırır. Kayıtlar maç başlamadan önce yazılır, sonradan değiştirilmez.")
+    led = paper.load_ledger()
+    (st.success if paper._state["persistent"] else st.error)(
+        "Defter depolaması: " + paper._state["note"])
+    rep = paper.report(led)
+    st.text(paper.format_report(rep))
+    if rep.get("coupons") is not None:
+        st.subheader("Kuponlar")
+        cdf = rep["coupons"].copy()
+        cdf["p_beklenen"] = (cdf["p_beklenen"] * 100).round(1)
+        st.dataframe(cdf, hide_index=True, width="stretch")
+    if "ll_diff" in rep:
+        lo, hi = rep["ll_diff"] - 1.96 * rep["ll_diff_se"], rep["ll_diff"] + 1.96 * rep["ll_diff_se"]
+        verdict = ("Model piyasadan İSTATİSTİKSEL OLARAK daha iyi" if hi < 0 else
+                   "Model piyasadan istatistiksel olarak daha KÖTÜ" if lo > 0 else
+                   "Henüz fark anlamlı değil (örneklem küçük)")
+        st.info(f"{verdict}: log-loss farkı {rep['ll_diff']:+.4f} (%95 GA {lo:+.4f} .. {hi:+.4f}), "
+                f"{rep['n_cmp']} maç.")
+    if not led.empty:
+        with st.expander("Tüm kayıtlar"):
+            st.dataframe(led.sort_values("date", ascending=False), hide_index=True, width="stretch")
 
 
