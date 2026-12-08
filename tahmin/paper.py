@@ -70,7 +70,7 @@ def load_ledger() -> pd.DataFrame:
             try:
                 j = _gh("GET", f"contents/{GH_FILE}?ref={BRANCH}")
                 _state.update(sha=j["sha"], persistent=True, note="GitHub 'ledger' dalı")
-                return pd.read_csv(io.StringIO(base64.b64decode(j["content"]).decode()), dtype={"coupon_id": str})
+                return pd.read_csv(io.StringIO(base64.b64decode(j["content"]).decode()), dtype={"coupon_id": str, "result": object})
             except urllib.error.HTTPError as e:
                 if e.code != 404:
                     raise
@@ -81,7 +81,7 @@ def load_ledger() -> pd.DataFrame:
             return pd.DataFrame(columns=COLS)
     _state.update(persistent=False, note="YEREL dosya — Render'da kalıcı DEĞİL (LEDGER_GH_TOKEN yok)")
     if LEDGER_PATH.exists():
-        return pd.read_csv(LEDGER_PATH, dtype={"coupon_id": str})
+        return pd.read_csv(LEDGER_PATH, dtype={"coupon_id": str, "result": object})
     return pd.DataFrame(columns=COLS)
 
 
@@ -191,6 +191,8 @@ def make_daily_coupon(ledger: pd.DataFrame, pred: pd.DataFrame, today: str, max_
 # ------------------------------------------------------------ sonuçlandırma
 def settle(ledger: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
     led = ledger.copy()
+    if "result" in led.columns:
+        led["result"] = led["result"].astype(object)  # boş sütun float64 okunur; 'H/D/A' yazılabilsin
     if led.empty or matches.empty:
         return led
     m = matches[matches["res"].isin(list("HDA"))].copy()

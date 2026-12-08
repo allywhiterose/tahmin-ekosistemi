@@ -63,3 +63,15 @@ def test_local_roundtrip(tmp_path, monkeypatch):
     pred = pd.DataFrame([pred_row("A", "B", "2026-12-08", (0.6, 0.2, 0.2), (2.1, 3.4, 4.0))])
     paper.save_ledger(paper.record(paper.load_ledger(), pred, NOW))
     assert len(paper.load_ledger()) == 1 and not paper._state["persistent"]
+
+
+def test_settle_after_csv_roundtrip_with_empty_result(tmp_path, monkeypatch):
+    """Sonuçsuz defter CSV'den okununca 'result' float64 olur; settle yine de 'H/D/A' yazabilmeli."""
+    monkeypatch.setattr(paper, "LEDGER_PATH", tmp_path / "l.csv")
+    monkeypatch.delenv("LEDGER_GH_TOKEN", raising=False)
+    pred = pd.DataFrame([pred_row("A", "B", "2026-12-08", (0.6, 0.2, 0.2), (2.1, 3.4, 4.0))])
+    paper.save_ledger(paper.record(paper.load_ledger(), pred, NOW))
+    led = paper.load_ledger()
+    matches = pd.DataFrame({"league": ["E0"], "date": pd.to_datetime(["2026-12-08"]),
+                            "home": ["A"], "away": ["B"], "res": ["H"]})
+    assert list(paper.settle(led, matches)["result"]) == ["H"]
