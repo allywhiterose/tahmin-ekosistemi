@@ -67,6 +67,7 @@ def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
         stacker = fit_from_backtest(_load_backtest(db))
         if stacker is not None:
             allm = pd.concat([matches, fixtures], ignore_index=True)
+            allm = allm[allm["league"] != "CL"]  # CL'de piyasa oranı yok; iç lig özelliklerini etkilemesin
             feats = build_features(allm)
             tmp = df.merge(feats, on=KEYS, how="left")
             ok = tmp[["odds_h", "odds_d", "odds_a"]].notna().all(axis=1).to_numpy()

@@ -21,6 +21,7 @@ LEAGUES = {
     "T1": "Türkiye Süper Lig",
     "N1": "Hollanda Eredivisie",
     "P1": "Portekiz Primeira Liga",
+    "CL": "UEFA Şampiyonlar Ligi",
 }
 DEFAULT_LEAGUES = ["E0", "SP1", "D1", "I1", "F1", "T1"]
 

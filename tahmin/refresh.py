@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from . import backtest as bt_mod
-from . import data
+from . import data, uefa
 from .config import DEFAULT_DB, DEFAULT_LEAGUES, last_seasons
 
 
@@ -11,7 +11,8 @@ def refresh(db=None, leagues: list[str] | None = None, seasons: int = 6,
     db = db or DEFAULT_DB
     leagues = leagues or DEFAULT_LEAGUES
     data.update_all(leagues, last_seasons(seasons), db, log)
-    matches = data.load_matches(db, leagues=leagues)
+    uefa.update_cl(db, seasons, log)  # CL: backtest/stack dışı; yalnızca veri + Dixon-Coles
+    matches = data.load_matches(db, leagues=leagues)  # backtest yalnızca iç ligler (CL'de oran yok)
     if matches.empty:
         log("Veri indirilemedi; backtest atlandı.")
         return False

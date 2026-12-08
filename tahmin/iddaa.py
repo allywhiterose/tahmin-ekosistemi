@@ -271,4 +271,8 @@ def attach_iddaa(pred: pd.DataFrame, snap: Snapshot, min_edge: float = 0.03,
         out.at[i, "iddaa_edge"] = ev[k]
         out.at[i, "iddaa_kelly"] = float(market.kelly_fraction(p[k], o[k], kelly_frac, kelly_cap))
         out.at[i, "iddaa_value"] = bool(ev[k] >= min_edge)
+        # Piyasa çıpası olmayan model (CL: yalnızca Dixon-Coles) kayda girer ama kupona girmez:
+        # doğrulanmadan sahte "value" üretmesin; karne piyasayla kıyaslayınca bu değişir.
+        if out.at[i, "league"] == "CL" and not stack.loc[i]:
+            out.at[i, "iddaa_value"] = False
     return out
