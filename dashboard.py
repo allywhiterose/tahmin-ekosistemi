@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from tahmin import backtest as bt_mod
-from tahmin import coupon, data, elo, iddaa, paper, predict
+from tahmin import coupon, data, elo, iddaa, markets as mk_mod, paper, predict
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -122,8 +122,9 @@ def get_ratings(db_path: str, _mtime: float, league: str, half_life: float):
     return models[league].ratings() if league in models else pd.DataFrame()
 
 
-tab_fx, tab_kp, tab_kr, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Karne", "Backtest", "Takım güçleri"])
+tab_fx, tab_kp, tab_mk, tab_kr, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Tüm bahisler", "Karne", "Backtest", "Takım güçleri"])
 pred_iddaa = None
+snap = None
 
 # ----------------------------------------------------------- yaklaşan maçlar
 with tab_fx:
@@ -309,6 +310,50 @@ with tab_kp:
         st.caption("Beklenen değer, maçların bağımsız olduğu ve model olasılıklarının doğru olduğu varsayımıyla "
                    "hesaplanır. Model henüz piyasayı yendiğini kanıtlamadı (Backtest sekmesine bak). "
                    "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır.")
+
+# ---------------------------------------------------------------- tüm bahisler
+@st.cache_resource(show_spinner="Modeller hazırlanıyor...")
+def get_models(db_path: str, _mtime: float):
+    return fit_league_models(data.load_matches(db_path), half_life=365.0)
+
+
+with tab_mk:
+    st.caption("iddaa'nın bu maç için sunduğu TÜM bahis türleri, modelin olasılığıyla karşılaştırılır. "
+               "Tam maç marketleri Dixon-Coles skor dağılımından, yarı marketleri 'goller yarılara %45/%55 bölünür' "
+               "varsayımıyla YAKLAŞIK hesaplanır. 1X2 dışındaki marketler geçmişte test edilmedi.")
+    if pred_iddaa is None or snap is None or snap.markets.empty or "iddaa_event_id" not in pred_iddaa.columns:
+        st.info("Canlı iddaa verisi alınamadı veya eşleşen maç yok.")
+    else:
+        models_ = get_models(str(db), mtime)
+        scan = mk_mod.scan(pred_iddaa, snap, models_)
+        if scan.empty:
+            st.info("İç lig modelinin kapsadığı ve iddaa'da bulunan maç yok.")
+        else:
+            macs = list(dict.fromkeys(scan["mac"]))
+            sel = st.selectbox("Maç", macs)
+            t = scan[scan["mac"] == sel].copy()
+            only_priced = st.checkbox("Sadece modelin fiyatlayabildiği", value=True)
+            if only_priced:
+                t = t[t["model_p"].notna()]
+            t["model_p"] = (t["model_p"] * 100).round(1)
+            t["edge"] = (t["edge"] * 100).round(1)
+            t = t.sort_values("edge", ascending=False)
+            st.dataframe(t[["market", "secim", "oran", "model_p", "edge", "guven"]], hide_index=True,
+                         width="stretch", column_config={
+                             "market": "Bahis türü", "secim": "Seçim",
+                             "oran": st.column_config.NumberColumn("Oran", format="%.2f"),
+                             "model_p": st.column_config.NumberColumn("Model %", format="%.1f"),
+                             "edge": st.column_config.NumberColumn("Edge %", format="%+.1f"),
+                             "guven": "Güven"})
+            with st.expander("Tüm maçlar: en yüksek edge'ler (modelin ≥%25 verdiği, edge %35'ten küçük)"):
+                top = scan[scan["model_p"].notna() & (scan["model_p"] >= 0.25) & (scan["edge"] <= 0.35)]
+                top = top.sort_values("edge", ascending=False).head(25).copy()
+                top["model_p"] = (top["model_p"] * 100).round(1)
+                top["edge"] = (top["edge"] * 100).round(1)
+                st.dataframe(top[["mac", "market", "secim", "oran", "model_p", "edge", "guven"]],
+                             hide_index=True, width="stretch")
+            st.warning("Edge pozitif görünmesi 'değerli' demek değildir: iddaa'nın yan marketlerdeki marjı yüksektir "
+                       "ve model bu marketlerde piyasayı yendiğini kanıtlamadı.")
 
 # ------------------------------------------------------------------ karne
 with tab_kr:

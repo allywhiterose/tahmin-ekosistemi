@@ -43,6 +43,7 @@ class Snapshot:
     events: pd.DataFrame                       # geçerli 1X2 oranlı maçlar
     n_events: int = 0                          # bültendeki toplam etkinlik
     n_rejected: int = 0                        # doğrulamayı geçemeyen
+    markets: pd.DataFrame = field(default_factory=pd.DataFrame)   # tüm marketler (uzun tablo)
     error: str | None = None
     notes: list[str] = field(default_factory=list)
 
@@ -134,6 +135,8 @@ def parse_events(events_payload, config_payload, comps_payload=None,
         except (KeyError, TypeError):
             pass
 
+    meta_all = (config or {}).get("m", {}) if isinstance(config, dict) else {}
+    mrows = []
     rows, rejected, notes = [], 0, []
     if not keys:
         notes.append("'Maç Sonucu' market kodu config'te bulunamadı; hiçbir oran güvenle ayrıştırılamaz.")
@@ -141,6 +144,25 @@ def parse_events(events_payload, config_payload, comps_payload=None,
         start = _event_time(ev.get("d"))
         if start is None or start <= now:
             continue  # başlamış/tarihi bilinmeyen maç
+        for m in ev.get("m", []) or []:
+            key = f"{m.get('t')}_{m.get('st')}"
+            meta = meta_all.get(key)
+            outs = m.get("o", []) or []
+            try:
+                vals = [float(o.get("odd")) for o in outs]
+            except (TypeError, ValueError):
+                continue
+            if not vals or min(vals) < 1.0:
+                continue
+            marg = sum(1 / v for v in vals)
+            if not (0.98 <= marg <= 2.8):
+                continue  # kapsamlı olmayan / bozuk grup
+            nm = meta.get("n") if isinstance(meta, dict) else None
+            if not nm:
+                continue
+            for o, v in zip(outs, vals):
+                mrows.append({"event_id": ev.get("i"), "mkey": key, "mname": nm, "sov": m.get("sov"),
+                              "outcome": str(o.get("n")), "odd": v, "margin": marg})
         odds = None
         for m in ev.get("m", []) or []:
             if f"{m.get('t')}_{m.get('st')}" in keys and m.get("sov") is None:
@@ -163,7 +185,9 @@ def parse_events(events_payload, config_payload, comps_payload=None,
         })
     df = pd.DataFrame(rows, columns=["event_id", "home", "away", "start_utc", "competition",
                                      "iddaa_h", "iddaa_d", "iddaa_a", "iddaa_margin"])
-    return Snapshot(fetched_at=now, events=df, n_events=len(events), n_rejected=rejected, notes=notes[:20])
+    mk = pd.DataFrame(mrows, columns=["event_id", "mkey", "mname", "sov", "outcome", "odd", "margin"])
+    return Snapshot(fetched_at=now, events=df, n_events=len(events), n_rejected=rejected, notes=notes[:20],
+                    markets=mk)
 
 
 # --------------------------------------------------------------- çekim
@@ -252,6 +276,7 @@ def attach_iddaa(pred: pd.DataFrame, snap: Snapshot, min_edge: float = 0.03,
         out[c] = pd.to_numeric(m[c], errors="coerce")
     out["iddaa_start_utc"] = pd.to_datetime(m["iddaa_start_utc"], errors="coerce")
     out["iddaa_home"], out["iddaa_away"] = m["iddaa_home"], m["iddaa_away"]
+    out["iddaa_event_id"] = m["iddaa_event_id"]
     out["iddaa_pick"] = None
     out["iddaa_odds"] = np.nan
     out["iddaa_edge"] = np.nan
