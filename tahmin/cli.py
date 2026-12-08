@@ -88,9 +88,48 @@ def cmd_predict(a):
     print(show[cols].to_string(index=False, float_format=lambda v: f"{v:.3f}"))
 
 
+def _dump_markets():
+    """iddaa'daki TÜM market türlerini ve örnek bir maçın bütün oranlarını loga yazar (yapıyı öğrenmek için)."""
+    import collections
+    from . import iddaa
+    cfg = iddaa._data(iddaa._get_json("get_market_config"))
+    ms = cfg.get("m", {}) if isinstance(cfg, dict) else {}
+    print(f"[pazar] config anahtarları: {list(cfg)[:12] if isinstance(cfg, dict) else type(cfg)} | market sayısı: {len(ms)}")
+    for k, v in list(ms.items())[:3]:
+        print(f"[pazar] ham örnek {k}: {str(v)[:400]}")
+    names = [f"{k}={(v.get('n') if isinstance(v, dict) else v)}" for k, v in ms.items()]
+    chunk = ""
+    for n in names:
+        if len(chunk) + len(n) > 900:
+            print("[pazar] adlar:", chunk)
+            chunk = ""
+        chunk += n + " | "
+    print("[pazar] adlar:", chunk)
+    ev = iddaa._data(iddaa._get_json("events", {"st": 1, "type": 0, "version": 0})).get("events", [])
+    cnt = collections.Counter()
+    for e in ev:
+        for m in e.get("m", []) or []:
+            cnt[f"{m.get('t')}_{m.get('st')}"] += 1
+    top = ", ".join(f"{k}:{(ms.get(k) or {}).get('n') if isinstance(ms.get(k), dict) else '?'}x{c}" for k, c in cnt.most_common(60))
+    print(f"[pazar] bültendeki {len(ev)} maçta {len(cnt)} farklı market; en yaygın: {top}")
+    pick = next((e for e in ev if "Manchester City" in str(e.get("an")) or "Manchester City" in str(e.get("hn"))), ev[0] if ev else None)
+    if pick:
+        print(f"[pazar] örnek maç: {pick.get('hn')} - {pick.get('an')} | {len(pick.get('m', []))} market")
+        for m in pick.get("m", []):
+            k = f"{m.get('t')}_{m.get('st')}"
+            meta = ms.get(k)
+            nm = meta.get("n") if isinstance(meta, dict) else meta
+            outs = ", ".join(f"{o.get('n')}@{o.get('odd')}" for o in m.get("o", []))
+            print(f"[pazar] {k} {nm} sov={m.get('sov')} | {outs}")
+
+
 def cmd_iddaa(a):
     """iddaa erişim/yapı tanısı: sunucuda çalıştırılınca log'a ne geldiğini gösterir."""
     from . import iddaa
+    try:
+        _dump_markets()
+    except Exception as exc:
+        print("[pazar] hata:", type(exc).__name__, exc)
     snap = iddaa.fetch_snapshot()
     print(f"[iddaa] zaman={snap.fetched_at:%H:%M:%S}Z etkinlik={snap.n_events} "
           f"geçerli_1X2={len(snap.events)} reddedilen={snap.n_rejected} hata={snap.error}")
