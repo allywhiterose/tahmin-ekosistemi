@@ -205,6 +205,25 @@ def settle(ledger: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
         for s, c in (("h", "close_h"), ("d", "close_d"), ("a", "close_a")):
             if c in m.columns and pd.notna(row.get(c)):
                 led.at[i, c] = row[c]
+    return _settle_uefa(led, matches)
+
+
+def _settle_uefa(led: pd.DataFrame, matches: pd.DataFrame) -> pd.DataFrame:
+    """league="UEFA" kayıtları (iddaa adları, elo.py) <-> league="CL" sonuçları (UEFA adları, uefa.py).
+    Tarih +-1 gün ve iki takım adı da eşleşmeli; belirsizse sonuçlanmaz (yanlış sonuçtan iyidir)."""
+    from .names import name_score
+    if "league" not in matches.columns:
+        return led
+    cl = matches[(matches["league"] == "CL") & matches["res"].isin(list("HDA"))]
+    todo = led.index[led["result"].isna() & (led["league"] == "UEFA")]
+    if cl.empty or len(todo) == 0:
+        return led
+    for i in todo:
+        d = pd.Timestamp(led.at[i, "date"])
+        for r in cl[(cl["date"] - d).abs() <= pd.Timedelta(days=1)].itertuples():
+            if name_score(led.at[i, "home"], r.home) >= 0.85 and name_score(led.at[i, "away"], r.away) >= 0.85:
+                led.at[i, "result"] = r.res
+                break
     return led
 
 

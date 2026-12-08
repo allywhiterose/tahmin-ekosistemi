@@ -4,7 +4,8 @@ Geçmiş sezonlar : openfootball/champions-league (CC0, football.txt biçimi) - 
 Güncel sezon    : football-data.org v4 API (FOOTBALL_DATA_ORG_TOKEN gerekir) - sonuç + fikstür.
 
 Takım adları iki kaynakta da UEFA yazımıdır ("Arsenal FC"); openfootball'daki "(ENG)" ülke eki atılır.
-CL maçlarında piyasa oranı yoktur; oranı iddaa'dan gelir (cli.cmd_gunluk -> attach_iddaa).
+CL maçlarında piyasa oranı yoktur. Tahmin elo.py'de (iddaa UEFA fikstürü, league="UEFA"); bu modül
+yalnızca sonuçları sağlar, paper.settle "UEFA" kayıtlarını bu sonuçlarla eşleştirir.
 """
 from __future__ import annotations
 
@@ -18,7 +19,7 @@ import numpy as np
 import pandas as pd
 
 from .config import current_season_start, season_code
-from .data import MATCH_COLS, load_matches, save_matches
+from .data import MATCH_COLS, save_matches
 
 LEAGUE = "CL"
 OPENFOOTBALL_URL = "https://raw.githubusercontent.com/openfootball/champions-league/master/{y}-{yy}/cl.txt"
@@ -147,21 +148,19 @@ def fetch_api(token: str | None = None, log=print) -> tuple[pd.DataFrame, pd.Dat
 
 
 def update_cl(db=None, n_seasons: int = 6, log=print) -> int:
-    """CL geçmişini + güncel sezonu DB'ye ekler; fikstürleri mevcut fikstür tablosuna ekler.
+    """CL geçmişini + güncel sezon sonuçlarını DB'ye ekler (paper defterindeki "UEFA" kayıtlarını
+    sonuçlandırmak için; bkz. paper.settle). Fikstür tablosuna YAZILMAZ: UEFA tahminleri elo.py'den
+    gelir, burada tahmin üretilirse aynı maç iki kez kaydedilirdi.
     Hata hiçbir zaman çağıranı düşürmez (iç liglere dokunmaz)."""
     total = 0
     try:
         hist = fetch_history(n_seasons, log)
-        played, upcoming = fetch_api(log=log)
-        allm = pd.concat([x for x in (hist, played) if not x.empty], ignore_index=True) \
-            if (not hist.empty or not played.empty) else _empty()
-        if not allm.empty:
+        played, _upcoming = fetch_api(log=log)
+        parts = [x for x in (hist, played) if not x.empty]
+        if parts:
+            allm = pd.concat(parts, ignore_index=True)
             save_matches(allm, db)
             total = len(allm)
-        if not upcoming.empty:
-            old = load_matches(db, "fixtures")
-            keep = old[old["league"] != LEAGUE] if not old.empty else old
-            save_matches(pd.concat([keep, upcoming], ignore_index=True), db, table="fixtures", replace=True)
     except Exception as exc:
         log(f"  ! CL güncelleme: {type(exc).__name__}: {exc}")
     return total

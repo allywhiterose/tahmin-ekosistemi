@@ -51,23 +51,31 @@ def test_parse_api():
     assert up.iloc[0]["home"] == "FC Barcelona" and pd.isna(up.iloc[0]["hg"])
 
 
-def test_update_cl_replaces_cl_fixtures_only(tmp_path, monkeypatch):
+def test_update_cl_saves_results_not_fixtures(tmp_path, monkeypatch):
     db = tmp_path / "t.db"
-    dom = data.normalize(pd.DataFrame({"Date": ["10/12/2026"], "HomeTeam": ["X"], "AwayTeam": ["Y"]}), "E0", "fixture")
-    data.save_matches(dom, db, table="fixtures", replace=True)
-    old_cl = uefa._frame([{"league": "CL", "season": "fixture", "date": pd.Timestamp("2026-12-09"),
-                           "home": "Eski", "away": "Maç", "hg": float("nan"), "ag": float("nan")}])
-    data.save_matches(old_cl, db, table="fixtures")
     hist = uefa.parse_openfootball(SAMPLE, 2025)
-    new_fx = uefa._frame([{"league": "CL", "season": "fixture", "date": pd.Timestamp("2026-12-10"),
-                           "home": "FC Barcelona", "away": "Paris Saint-Germain FC",
-                           "hg": float("nan"), "ag": float("nan")}])
+    fx = uefa._frame([{"league": "CL", "season": "fixture", "date": pd.Timestamp("2026-12-10"),
+                       "home": "FC Barcelona", "away": "Paris Saint-Germain FC",
+                       "hg": float("nan"), "ag": float("nan")}])
     monkeypatch.setattr(uefa, "fetch_history", lambda *a, **k: hist)
-    monkeypatch.setattr(uefa, "fetch_api", lambda *a, **k: (uefa._empty(), new_fx))
+    monkeypatch.setattr(uefa, "fetch_api", lambda *a, **k: (uefa._empty(), fx))
     assert uefa.update_cl(db, log=lambda *_: None) == 5
-    fx = data.load_matches(db, "fixtures")
-    assert sorted(fx["league"]) == ["CL", "E0"] and fx[fx.league == "CL"].iloc[0]["home"] == "FC Barcelona"
     assert len(data.load_matches(db, leagues=["CL"])) == 5
+    assert data.load_matches(db, "fixtures").empty  # çift tahmin olmasın
+
+
+def test_paper_settles_uefa_rows_from_cl_results():
+    from tahmin import paper
+    led = pd.DataFrame(columns=paper.COLS)
+    row = {c: None for c in paper.COLS}
+    row.update({"league": "UEFA", "date": pd.Timestamp("2026-12-09"), "home": "Arsenal", "away": "Club Brugge",
+                "key": paper.make_key("UEFA", "2026-12-09", "Arsenal", "Club Brugge")})
+    other = {**row, "home": "Chelsea", "away": "Benfica", "key": paper.make_key("UEFA", "2026-12-09", "Chelsea", "Benfica")}
+    led = pd.DataFrame([row, other], columns=paper.COLS)
+    matches = uefa._frame([{"league": "CL", "season": "2627", "date": pd.Timestamp("2026-12-09"),
+                            "home": "Arsenal FC", "away": "Club Brugge KV", "hg": 3.0, "ag": 0.0}])
+    out = paper.settle(led, matches)
+    assert out.loc[0, "result"] == "H" and pd.isna(out.loc[1, "result"])
 
 
 def test_api_without_token_is_skipped(monkeypatch):
