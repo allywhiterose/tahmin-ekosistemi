@@ -122,6 +122,22 @@ def get_ratings(db_path: str, _mtime: float, league: str, half_life: float):
     return models[league].ratings() if league in models else pd.DataFrame()
 
 
+@st.cache_resource(show_spinner="Modeller hazırlanıyor...")
+def get_models(db_path: str, _mtime: float):
+    return fit_league_models(data.load_matches(db_path), half_life=365.0)
+
+
+def compute_scan():
+    """Eşleşen iç lig maçları için tüm marketlerin fiyatı (iddaa canlı verisi yoksa boş)."""
+    if pred_iddaa is None or snap is None or snap.markets.empty or "iddaa_event_id" not in pred_iddaa.columns:
+        return pd.DataFrame()
+    try:
+        return mk_mod.scan(pred_iddaa, snap, get_models(str(db), mtime))
+    except Exception as exc:
+        st.caption(f"Market taraması yapılamadı: {type(exc).__name__}")
+        return pd.DataFrame()
+
+
 tab_fx, tab_kp, tab_mk, tab_kr, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Tüm bahisler", "Karne", "Backtest", "Takım güçleri"])
 pred_iddaa = None
 snap = None
@@ -311,12 +327,31 @@ with tab_kp:
                    "hesaplanır. Model henüz piyasayı yendiğini kanıtlamadı (Backtest sekmesine bak). "
                    "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır.")
 
+        st.divider()
+        st.subheader("Karma kupon (yan marketler dahil)")
+        st.caption("1X2 bacaklarına ek olarak alt/üst, karşılıklı gol, çifte şans, handikap gibi tam maç marketleri de "
+                   "aday olur. Yan marketlerde olasılık = modelin %50'si + marjsız piyasanın %50'si (model orada "
+                   "piyasayı yendiğini kanıtlamadı), yarı marketleri hariç, bir maçtan en fazla 1 bacak.")
+        scan_k = compute_scan()
+        mc = coupon.build_mixed_coupon(pred_iddaa, scan_k, legs_n, min_edge, bankroll=bankroll, kelly_frac=kelly_frac)
+        if mc["n"] == 0:
+            st.warning("Karma listede de uygun bacak yok. Kupon önerilmiyor.")
+        else:
+            sh = mc["legs"][["date", "league", "mac", "market", "secim", "oran", "p", "edge", "kaynak"]].copy()
+            sh["date"] = pd.to_datetime(sh["date"]).dt.strftime("%d.%m %a")
+            sh["p"] *= 100
+            sh["edge"] *= 100
+            st.dataframe(sh, hide_index=True, width="stretch", column_config={
+                "mac": "Maç", "market": "Bahis türü", "oran": st.column_config.NumberColumn("Oran", format="%.2f"),
+                "p": st.column_config.NumberColumn("Olasılık", format="%.0f%%"),
+                "edge": st.column_config.NumberColumn("Edge", format="%+.1f%%"), "kaynak": "Kaynak"})
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Toplam oran", f"{mc['odds']:.2f}")
+            m2.metric("Birleşik olasılık", f"%{mc['p'] * 100:.1f}")
+            m3.metric("Beklenen değer", f"%{mc['ev'] * 100:+.1f}")
+            m4.metric("Önerilen stake", f"{mc['stake']:.0f}")
+
 # ---------------------------------------------------------------- tüm bahisler
-@st.cache_resource(show_spinner="Modeller hazırlanıyor...")
-def get_models(db_path: str, _mtime: float):
-    return fit_league_models(data.load_matches(db_path), half_life=365.0)
-
-
 with tab_mk:
     st.caption("iddaa'nın bu maç için sunduğu TÜM bahis türleri, modelin olasılığıyla karşılaştırılır. "
                "Tam maç marketleri Dixon-Coles skor dağılımından, yarı marketleri 'goller yarılara %45/%55 bölünür' "
@@ -324,8 +359,7 @@ with tab_mk:
     if pred_iddaa is None or snap is None or snap.markets.empty or "iddaa_event_id" not in pred_iddaa.columns:
         st.info("Canlı iddaa verisi alınamadı veya eşleşen maç yok.")
     else:
-        models_ = get_models(str(db), mtime)
-        scan = mk_mod.scan(pred_iddaa, snap, models_)
+        scan = compute_scan()
         if scan.empty:
             st.info("İç lig modelinin kapsadığı ve iddaa'da bulunan maç yok.")
         else:

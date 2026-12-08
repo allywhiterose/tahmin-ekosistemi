@@ -57,3 +57,53 @@ def format_coupon(c: dict) -> str:
     lines.append(f"  Toplam oran {c['odds']:.2f} | birleşik olasılık %{c['p'] * 100:.1f} | "
                  f"beklenen değer %{c['ev'] * 100:+.1f} | önerilen stake {c['stake']:.0f}")
     return "\n".join(lines)
+
+
+# ---------------------------------------------------------------- yan marketler dahil karma kupon
+# Yan marketlerde (alt/üst, KG, handikap...) model piyasayı yendiğini henüz kanıtlamadı. Bu yüzden:
+#  - yalnızca TAM MAÇ marketleri (güven "orta"); yarı marketleri yaklaşık olduğu için öneriye girmez
+#  - olasılık modelin %50'si + marjsız piyasanın %50'si (blend_p); edge bu karışımdan hesaplanır
+#  - 1_1 (MS) satırı çıkarılır: MS 1X2 için zaten Stack modeli var
+#  - bir maçtan en fazla 1 bacak (aynı maçın bacakları bağımsız değildir)
+SIDE_MIN_EDGE = 0.04
+SIDE_MAX_EDGE = 0.25
+
+
+def side_candidates(scan: pd.DataFrame, min_edge: float = SIDE_MIN_EDGE, max_edge: float = SIDE_MAX_EDGE,
+                    min_prob: float = 0.30) -> pd.DataFrame:
+    if scan is None or scan.empty or "blend_edge" not in scan.columns:
+        return pd.DataFrame()
+    d = scan[(scan["guven"] == "orta") & (scan["mkey"] != "1_1") & scan["blend_p"].notna()].copy()
+    d = d[(d["blend_edge"] >= min_edge) & (d["blend_edge"] <= max_edge) & (d["blend_p"] >= min_prob)]
+    d = d[(d["oran"] >= 1.10) & (d["oran"] <= 6.0)]
+    return d.sort_values("blend_edge", ascending=False).reset_index(drop=True)
+
+
+def mixed_candidates(pred: pd.DataFrame, scan: pd.DataFrame, min_edge: float = 0.03) -> pd.DataFrame:
+    """1X2 value bacakları + yan market bacakları, ortak şemada, maç başına en iyi 1 bacak."""
+    rows = []
+    for r in candidate_legs(pred, min_edge).itertuples():
+        rows.append({"date": r.date, "league": r.league, "mac": f"{r.home} - {r.away}",
+                     "market": "Maç Sonucu", "secim": r.secim, "oran": float(r.iddaa_odds),
+                     "p": float(r.pick_p), "edge": float(r.iddaa_edge), "kaynak": "1X2 (Stack)"})
+    for r in side_candidates(scan).itertuples():
+        rows.append({"date": r.tarih, "league": getattr(r, "league", ""), "mac": r.mac,
+                     "market": r.market + (f" {r.sov:g}" if isinstance(r.sov, (int, float)) and pd.notna(r.sov) else ""), "secim": r.secim, "oran": float(r.oran),
+                     "p": float(r.blend_p), "edge": float(r.blend_edge), "kaynak": "yan market (DC+piyasa)"})
+    if not rows:
+        return pd.DataFrame()
+    d = pd.DataFrame(rows).sort_values("edge", ascending=False)
+    return d.drop_duplicates("mac").reset_index(drop=True)
+
+
+def build_mixed_coupon(pred: pd.DataFrame, scan: pd.DataFrame, max_legs: int = 3, min_edge: float = 0.03,
+                       bankroll: float = 1000.0, kelly_frac: float = 0.25, kelly_cap: float = 0.05) -> dict:
+    legs = mixed_candidates(pred, scan, min_edge).head(max_legs)
+    if legs.empty:
+        return {"legs": legs, "n": 0}
+    odds = float(legs["oran"].prod())
+    p = float(legs["p"].prod())
+    ev = p * odds - 1
+    frac = float(market.kelly_fraction(p, odds, kelly_frac, kelly_cap)) if ev > 0 else 0.0
+    return {"legs": legs, "n": len(legs), "odds": odds, "p": p, "ev": ev,
+            "stake": round(frac * bankroll, 0), "stake_frac": frac}

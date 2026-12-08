@@ -1,0 +1,60 @@
+import pandas as pd
+
+from tahmin import coupon
+
+
+def _scan():
+    rows = []
+
+    def add(mac, mkey, market, sov, secim, oran, model_p, guven="orta", league="E0"):
+        rows.append({"mac": mac, "tarih": pd.Timestamp("2026-12-12"), "league": league, "market": market,
+                     "secim": secim, "oran": oran, "model_p": model_p, "guven": guven, "mkey": mkey, "sov": sov})
+    # Maç A: Alt/Üst 2.5 -> model Üst'ü piyasadan çok yüksek görüyor
+    add("A - B", "2_101", "Alt/Üst", "2.5", "Üst", 1.90, 0.62)
+    add("A - B", "2_101", "Alt/Üst", "2.5", "Alt", 1.90, 0.38)
+    # aynı maçta KG de var -> maç başına tek bacak
+    add("A - B", "2_89", "Karşılıklı Gol", "", "Var", 1.80, 0.60)
+    add("A - B", "2_89", "Karşılıklı Gol", "", "Yok", 1.95, 0.40)
+    # Maç C: yarı marketi (düşük güven) -> asla önerilmez
+    add("C - D", "2_60", "1.Yarı Alt/Üst", "1.5", "Üst", 2.60, 0.60, guven="düşük")
+    add("C - D", "2_60", "1.Yarı Alt/Üst", "1.5", "Alt", 1.40, 0.40, guven="düşük")
+    # 1X2 satırı yan market sayılmaz
+    add("C - D", "1_1", "Maç Sonucu", "", "1", 3.00, 0.60)
+    df = pd.DataFrame(rows)
+    inv = 1 / df["oran"]
+    df["fair_p"] = inv / inv.groupby([df["mac"], df["mkey"], df["sov"]]).transform("sum")
+    df["blend_p"] = 0.5 * df["model_p"] + 0.5 * df["fair_p"]
+    df["blend_edge"] = df["blend_p"] * df["oran"] - 1
+    return df
+
+
+def test_side_candidates_filters():
+    c = coupon.side_candidates(_scan(), min_edge=0.04)
+    assert not c.empty
+    assert set(c["guven"]) == {"orta"}
+    assert "1_1" not in set(c["mkey"])
+    assert (c["blend_edge"] >= 0.04).all() and (c["blend_edge"] <= 0.25).all()
+
+
+def test_mixed_one_leg_per_match_and_blend_shrinks():
+    s = _scan()
+    pred = pd.DataFrame()
+    legs = coupon.mixed_candidates(pred, s)
+    assert legs["mac"].is_unique
+    # karışım ham model edge'inden küçüktür (piyasaya çekildi)
+    r = s[(s["mkey"] == "2_101") & (s["secim"] == "Üst")].iloc[0]
+    assert r["blend_edge"] < r["model_p"] * r["oran"] - 1
+
+
+def test_no_candidates_no_coupon():
+    c = coupon.build_mixed_coupon(pd.DataFrame(), pd.DataFrame())
+    assert c["n"] == 0
+    s = _scan(); s["blend_edge"] = -0.1
+    assert coupon.build_mixed_coupon(pd.DataFrame(), s)["n"] == 0
+
+
+def test_build_mixed_coupon_math():
+    mc = coupon.build_mixed_coupon(pd.DataFrame(), _scan(), max_legs=3, min_edge=0.04)
+    assert mc["n"] >= 1
+    assert abs(mc["odds"] - mc["legs"]["oran"].prod()) < 1e-9
+    assert abs(mc["ev"] - (mc["p"] * mc["odds"] - 1)) < 1e-9

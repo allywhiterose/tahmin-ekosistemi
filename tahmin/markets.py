@@ -151,6 +151,9 @@ def price_table(markets: pd.DataFrame, event_id, P_ft: np.ndarray, lam: float, m
     return pd.DataFrame(rows)
 
 
+BLEND_W = 0.5  # model ağırlığı; kalan piyasa
+
+
 def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataFrame:
     """İç lig modelinin kapsadığı ve iddaa ile eşleşen her maç için TÜM marketleri fiyatlar.
     pred: attach_iddaa çıktısı (iddaa_event_id dolu), models: {lig: DixonColes}."""
@@ -168,8 +171,17 @@ def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataF
             continue
         t.insert(0, "mac", f"{r.home} - {r.away}")
         t.insert(1, "tarih", r.date)
+        t.insert(2, "league", r.league)
         parts.append(t)
     if not parts:
         return pd.DataFrame()
     df = pd.concat(parts, ignore_index=True)
+    # piyasanın marjdan arındırılmış olasılığı (grup = maç x market x çizgi); çifte şans grupları 2'ye toplanır
+    inv = 1.0 / df["oran"]
+    tgt = np.where(df["mkey"].isin(["2_92", "2_77"]), 2.0, 1.0)
+    gkey = [df["mac"], df["mkey"], df["sov"].astype(object).where(df["sov"].notna(), "-")]  # None da bir grup olsun
+    df["fair_p"] = (inv / inv.groupby(gkey).transform("sum")) * tgt
+    # modeli piyasaya %50 çek (Stack mantığı): yan marketlerde ham model test edilmedi
+    df["blend_p"] = np.where(df["model_p"].notna(), BLEND_W * df["model_p"] + (1 - BLEND_W) * df["fair_p"], np.nan)
+    df["blend_edge"] = df["blend_p"] * df["oran"] - 1
     return df[df["model_p"].fillna(0) >= min_p]

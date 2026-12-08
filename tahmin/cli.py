@@ -218,6 +218,11 @@ def cmd_gunluk(a):
                 for r in top.itertuples():
                     print(f"[gunluk]   {r.mac} | {r.market} | {r.secim} @{r.oran:.2f} | model %{r.model_p*100:.0f} "
                           f"| edge {r.edge:+.3f} | güven {r.guven}")
+                mc = coupon.build_mixed_coupon(pred, scan, 3, a.min_edge)
+                print(f"[gunluk] karma kupon (yan marketler dahil): {mc['n']} bacak"
+                      + (f", oran {mc['odds']:.2f}, EV {mc['ev']*100:+.1f}%" if mc["n"] else ""))
+                for r in mc["legs"].itertuples():
+                    print(f"[gunluk]   {r.mac} | {r.market} | {r.secim} @{r.oran:.2f} | p %{r.p*100:.0f} | edge {r.edge:+.3f}")
             else:
                 print("[gunluk] tüm marketler: fiyatlanacak eşleşen iç lig maçı yok")
         except Exception as exc:
