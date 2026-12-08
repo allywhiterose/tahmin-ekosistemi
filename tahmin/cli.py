@@ -134,6 +134,18 @@ def cmd_kupon(a):
     print(f"[kupon] aday value bacak sayısı: {len(cand)}")
 
 
+def _with_uefa(pred, snap, min_edge):
+    """Domestik tahminlerin yanına UEFA kupası (Elo+piyasa) tahminlerini ekler."""
+    from . import elo
+    try:
+        up = elo.uefa_predictions(snap, elo.current_ratings(), elo.EloParams.load(), min_edge + 0.02)
+        print(f"[gunluk] UEFA/Elo: {len(up)} maç tahmin edildi")
+        return pd.concat([pred, up], ignore_index=True) if not pred.empty else up
+    except Exception as exc:
+        print(f"[gunluk] UEFA/Elo atlandı: {type(exc).__name__}: {exc}")
+        return pred
+
+
 def cmd_gunluk(a):
     """Günlük döngü: sonuçlandır -> tahminleri kaydet -> kupon kur -> kaydet -> karne yaz."""
     from datetime import datetime, timedelta, timezone
@@ -143,12 +155,15 @@ def cmd_gunluk(a):
     matches = data.load_matches(a.db)
     led = paper.settle(led, matches)
     pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge)
+    snap = iddaa.get_snapshot(force=True)
+    print(f"[gunluk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
+    if snap.ok:
+        if not pred.empty:
+            pred = iddaa.attach_iddaa(pred, snap, a.min_edge)
+        pred = _with_uefa(pred, snap, a.min_edge)
     if pred.empty:
         print("[gunluk] tahmin yok (fikstür/veri eksik)")
     else:
-        snap = iddaa.get_snapshot(force=True)
-        pred = iddaa.attach_iddaa(pred, snap, a.min_edge) if snap.ok else pred
-        print(f"[gunluk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
         led = paper.record(led, pred)
         today = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")  # Türkiye günü
         if snap.ok:
@@ -158,6 +173,37 @@ def cmd_gunluk(a):
                 print(coupon.format_coupon(c).replace("\n", "\n[gunluk] "))
     paper.save_ledger(led)
     print("[gunluk] " + paper.format_report(paper.report(led)).replace("\n", "\n[gunluk] "))
+
+
+def cmd_elo(a):
+    """ClubElo kalibrasyonu (iç ligde) + bugünkü UEFA maçları için tanı çıktısı."""
+    from . import elo, iddaa
+    matches = data.load_matches(a.db)
+    params = elo.fit_params(matches) if not matches.empty else elo.EloParams()
+    params.save()
+    print(f"[elo] parametreler: {params}")
+    try:
+        rat = elo.current_ratings()
+    except Exception as exc:
+        print(f"[elo] güncel ClubElo alınamadı: {type(exc).__name__}: {exc}")
+        return
+    print(f"[elo] güncel ClubElo: {len(rat)} kulüp")
+    snap = iddaa.get_snapshot(force=True)
+    if not snap.ok:
+        print(f"[elo] iddaa alınamadı: {snap.error}")
+        return
+    ev = snap.events[snap.events["competition"].map(elo.is_uefa_comp)]
+    print(f"[elo] iddaa UEFA maçı: {len(ev)}")
+    ix = elo.Index(rat)
+    for e in ev.itertuples():
+        fh, fa = ix.find(e.home), ix.find(e.away)
+        print(f"[elo] {e.start_utc:%d.%m %H:%M} {e.competition} | {e.home} ({fh}) - {e.away} ({fa}) "
+              f"| iddaa {e.iddaa_h:.2f}/{e.iddaa_d:.2f}/{e.iddaa_a:.2f}")
+    up = elo.uefa_predictions(snap, rat, params, a.min_edge + 0.02)
+    for r in up.itertuples():
+        print(f"[elo] TAHMIN {r.home} - {r.away} | model %{r.p_h*100:.0f}/{r.p_d*100:.0f}/{r.p_a*100:.0f} "
+              f"| piyasa %{r.m_h*100:.0f}/{r.m_d*100:.0f}/{r.m_a*100:.0f} | en iyi {r.iddaa_pick} "
+              f"@{r.iddaa_odds:.2f} edge {r.iddaa_edge:+.3f}")
 
 
 def cmd_demo(a):
@@ -216,6 +262,10 @@ def main(argv=None):
     p.add_argument("--legs", type=int, default=3)
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_gunluk)
+
+    p = sub.add_parser("elo", parents=[common], help="ClubElo kalibrasyonu + UEFA tanısı")
+    p.add_argument("--min-edge", type=float, default=0.03)
+    p.set_defaults(fn=cmd_elo)
 
     p = sub.add_parser("iddaa", help="iddaa bülten erişim tanısı")
     p.set_defaults(fn=cmd_iddaa)

@@ -11,7 +11,7 @@ import pandas as pd
 import streamlit as st
 
 from tahmin import backtest as bt_mod
-from tahmin import coupon, data, iddaa, paper, predict
+from tahmin import coupon, data, elo, iddaa, paper, predict
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -145,6 +145,15 @@ with tab_fx:
             if snap.n_rejected:
                 c_a.caption(f"{snap.n_rejected} maç doğrulamayı geçemediği için gösterilmedi.")
             pred = iddaa.attach_iddaa(pred, snap, min_edge, kelly_frac)
+            try:  # UEFA kupaları: Elo+piyasa modeli (iç lig modelinin kapsamadığı maçlar)
+                up = elo.uefa_predictions(snap, elo.current_ratings(), elo.EloParams.load(),
+                                          min_edge + 0.02, kelly_frac)
+                if not up.empty:
+                    pred = pd.concat([pred, up], ignore_index=True).sort_values("date").reset_index(drop=True)
+                    c_a.caption(f"{len(up)} UEFA kupası maçı Elo+piyasa modeliyle eklendi "
+                                "(bu model geçmişte test edilemedi, edge eşiği +2 puan yüksek).")
+            except Exception as exc:
+                c_a.caption(f"UEFA/Elo modeli kullanılamadı: {type(exc).__name__}")
         else:
             c_a.error(f"iddaa oranı ALINAMADI ({snap.error}). Aşağıdaki oranlar iddaa DEĞİL, "
                       "football-data kaynaklı (yurt dışı bahisçi) oranlardır.")
