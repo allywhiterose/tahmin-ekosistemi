@@ -82,3 +82,27 @@ def test_api_without_token_is_skipped(monkeypatch):
     monkeypatch.delenv("FOOTBALL_DATA_ORG_TOKEN", raising=False)
     a, b = uefa.fetch_api(log=lambda *_: None)
     assert a.empty and b.empty
+
+
+def test_dc_fallback_predicts_cl_matches_from_iddaa_names():
+    from types import SimpleNamespace
+    import numpy as np
+    rng = np.random.default_rng(0)
+    teams = ["Arsenal FC", "Club Brugge KV", "FC Barcelona", "Paris Saint-Germain FC", "Real Madrid CF",
+             "FC Bayern München", "Chelsea FC", "SL Benfica"]
+    rows = []
+    for k in range(260):
+        h, a = rng.choice(len(teams), 2, replace=False)
+        rows.append({"league": "CL", "season": "2526", "date": pd.Timestamp("2026-01-01") - pd.Timedelta(days=int(k)),
+                     "home": teams[h], "away": teams[a],
+                     "hg": float(rng.poisson(1.8 if h < 3 else 1.1)), "ag": float(rng.poisson(1.0 if a < 3 else 1.3))})
+    matches = uefa._frame(rows)
+    ev = pd.DataFrame({"home": ["Arsenal", "Bilinmeyen FK"], "away": ["Club Brugge", "Chelsea"],
+                       "start_utc": pd.to_datetime(["2026-12-09 20:00", "2026-12-09 20:00"]),
+                       "competition": ["UEFA Şampiyonlar Ligi", "UEFA Şampiyonlar Ligi"],
+                       "iddaa_h": [1.30, 3.0], "iddaa_d": [5.5, 3.3], "iddaa_a": [9.0, 2.4]})
+    out = uefa.dc_predictions(SimpleNamespace(events=ev), matches, as_of="2026-12-08")
+    assert len(out) == 1 and out.iloc[0]["league"] == "UEFA" and out.iloc[0]["home"] == "Arsenal"
+    assert abs(out.iloc[0][["p_h", "p_d", "p_a"]].sum() - 1) < 1e-9
+    ev["competition"] = ["UEFA Avrupa Ligi", "UEFA Avrupa Ligi"]
+    assert uefa.dc_predictions(SimpleNamespace(events=ev), matches, as_of="2026-12-08").empty

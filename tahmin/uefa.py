@@ -164,3 +164,66 @@ def update_cl(db=None, n_seasons: int = 6, log=print) -> int:
     except Exception as exc:
         log(f"  ! CL güncelleme: {type(exc).__name__}: {exc}")
     return total
+
+
+# ------------------------------------------------ yedek tahmin (ClubElo erişilemezse)
+def _is_cl_comp(name: str) -> bool:
+    from .names import norm
+    n = norm(name or "")
+    return ("sampiyonlar" in n or "champions" in n) and not any(x in n for x in ("kadin", "women", "genclik", "u19"))
+
+
+def _find_team(name: str, teams: list[str], min_score: float = 0.85) -> str | None:
+    """iddaa adı -> CL model takımı. Tek ve net eşleşme yoksa None (yanlış takımdan kaçın)."""
+    from .names import name_score
+    scored = sorted(((name_score(name, t), t) for t in teams), reverse=True)
+    if not scored or scored[0][0] < min_score:
+        return None
+    if len(scored) > 1 and scored[1][0] >= min_score and scored[0][0] - scored[1][0] < 0.05:
+        return None
+    return scored[0][1]
+
+
+def dc_predictions(snap, matches: pd.DataFrame, min_edge: float = 0.05, shrink: float = 0.6,
+                   kelly_frac: float = 0.25, kelly_cap: float = 0.05, as_of=None) -> pd.DataFrame:
+    """ClubElo yokken: CL geçmişinde Dixon-Coles + iddaa piyasası karışımı (league="UEFA", elo.py ile aynı şema).
+    Yalnızca iddaa'nın Şampiyonlar Ligi maçları; iki takım da CL modelinde bulunmalı. Test edilmemiş model:
+    piyasa ağırlığı yüksek (varsayılan 0.6) ve kupon eşiği çağıran tarafından yükseltilir."""
+    from . import market
+    from .model import DixonColes
+    cols = ["league", "date", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "model_kullanilan",
+            "bilinen_takim", "iddaa_h", "iddaa_d", "iddaa_a", "iddaa_start_utc", "iddaa_home", "iddaa_away",
+            "match_score", "iddaa_pick", "iddaa_odds", "iddaa_edge", "iddaa_kelly", "iddaa_value"]
+    ev = snap.events
+    cl = matches[matches["league"] == LEAGUE]
+    if ev.empty or len(cl) < 150:
+        return pd.DataFrame(columns=cols)
+    ev = ev[ev["competition"].map(_is_cl_comp)]
+    if ev.empty:
+        return pd.DataFrame(columns=cols)
+    as_of = pd.Timestamp(as_of) if as_of is not None else pd.Timestamp.today().normalize()
+    cl = cl[cl["date"] >= as_of - pd.Timedelta(days=5 * 365)]
+    model = DixonColes(half_life_days=365.0).fit(cl, as_of=as_of)
+    teams = list(model._idx)
+    rows = []
+    for e in ev.itertuples():
+        h, a = _find_team(e.home, teams), _find_team(e.away, teams)
+        if not (h and a) or h == a:
+            continue
+        pr = model.predict(h, a)
+        pd_ = np.array([pr["p_h"], pr["p_d"], pr["p_a"]], float)
+        o = np.array([e.iddaa_h, e.iddaa_d, e.iddaa_a], float)
+        pm = market.devig(o, "power")
+        p = (1 - shrink) * pd_ + shrink * pm
+        evv = p * o - 1
+        k = int(evv.argmax())
+        rows.append({
+            "league": "UEFA", "date": pd.Timestamp(e.start_utc).normalize(), "home": e.home, "away": e.away,
+            "p_h": p[0], "p_d": p[1], "p_a": p[2], "m_h": pm[0], "m_d": pm[1], "m_a": pm[2],
+            "model_kullanilan": "DC(CL)+piyasa", "bilinen_takim": True,
+            "iddaa_h": o[0], "iddaa_d": o[1], "iddaa_a": o[2], "iddaa_start_utc": e.start_utc,
+            "iddaa_home": e.home, "iddaa_away": e.away, "match_score": 1.0,
+            "iddaa_pick": "HDA"[k], "iddaa_odds": o[k], "iddaa_edge": evv[k],
+            "iddaa_kelly": float(market.kelly_fraction(p[k], o[k], kelly_frac, kelly_cap)),
+            "iddaa_value": bool(evv[k] >= min_edge)})
+    return pd.DataFrame(rows, columns=cols)

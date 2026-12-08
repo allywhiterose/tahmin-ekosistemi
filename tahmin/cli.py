@@ -134,7 +134,7 @@ def cmd_kupon(a):
     print(f"[kupon] aday value bacak sayısı: {len(cand)}")
 
 
-def _with_uefa(pred, snap, min_edge):
+def _with_uefa(pred, snap, min_edge, db=None):
     """Domestik tahminlerin yanına UEFA kupası (Elo+piyasa) tahminlerini ekler."""
     from . import elo
     try:
@@ -143,6 +143,13 @@ def _with_uefa(pred, snap, min_edge):
         return pd.concat([pred, up], ignore_index=True) if not pred.empty else up
     except Exception as exc:
         print(f"[gunluk] UEFA/Elo atlandı: {type(exc).__name__}: {exc}")
+        try:  # ClubElo erişilemiyor: CL geçmişi (uefa.py) üzerinde Dixon-Coles + piyasa yedeği
+            from . import uefa
+            up = uefa.dc_predictions(snap, data.load_matches(db or DEFAULT_DB), min_edge + 0.02)
+            print(f"[gunluk] UEFA yedek (DC+piyasa): {len(up)} maç tahmin edildi")
+            return pd.concat([pred, up], ignore_index=True) if not pred.empty else up
+        except Exception as exc2:
+            print(f"[gunluk] UEFA yedek de atlandı: {type(exc2).__name__}: {exc2}")
         return pred
 
 
@@ -160,7 +167,7 @@ def cmd_gunluk(a):
     if snap.ok:
         if not pred.empty:
             pred = iddaa.attach_iddaa(pred, snap, a.min_edge)
-        pred = _with_uefa(pred, snap, a.min_edge)
+        pred = _with_uefa(pred, snap, a.min_edge, a.db)
     if pred.empty:
         print("[gunluk] tahmin yok (fikstür/veri eksik)")
     else:
