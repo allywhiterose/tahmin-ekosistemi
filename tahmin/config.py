@@ -21,9 +21,14 @@ LEAGUES = {
     "T1": "Türkiye Süper Lig",
     "N1": "Hollanda Eredivisie",
     "P1": "Portekiz Primeira Liga",
+    "B1": "Belçika Pro Lig",
+    "G1": "Yunanistan Süper Lig",
+    "SC0": "İskoçya Premiership",
     "CL": "UEFA Şampiyonlar Ligi",
 }
-DEFAULT_LEAGUES = ["E0", "SP1", "D1", "I1", "F1", "T1"]
+CORE_LEAGUES = ["E0", "SP1", "D1", "I1", "F1", "T1"]  # backtest + Stack eğitimi (süre için yalnızca bunlar)
+EXTRA_LEAGUES = ["E1", "N1", "P1", "B1", "G1", "SC0"]  # veri + Dixon-Coles + piyasa; iddaa'da daha çok maç
+DEFAULT_LEAGUES = CORE_LEAGUES + EXTRA_LEAGUES
 
 BASE_URL = "https://www.football-data.co.uk"
 FIXTURES_URL = f"{BASE_URL}/fixtures.csv"

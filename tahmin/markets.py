@@ -151,22 +151,65 @@ def price_table(markets: pd.DataFrame, event_id, P_ft: np.ndarray, lam: float, m
     return pd.DataFrame(rows)
 
 
+def grid_from_probs(p_h: float, p_d: float, p_a: float, p_over25: float | None = None, n: int = 10):
+    """Modelin 1X2 görüşü (+ varsa piyasanın Üst 2.5 olasılığı) ile uyumlu bir skor ızgarası.
+    Skor modeli olmayan maçlar (UEFA) için: bağımsız Poisson λ, μ'yü bu olasılıklara oturtur."""
+    from scipy.optimize import minimize
+    g = np.arange(n + 1)
+    i, j = np.indices((n + 1, n + 1))
+    tgt = np.array([p_h, p_d, p_a] + ([p_over25] if p_over25 is not None else []), float)
+
+    def grid(lam, mu):
+        P = np.outer(poisson.pmf(g, lam), poisson.pmf(g, mu))
+        return P / P.sum()
+
+    def loss(x):
+        lam, mu = np.exp(x)
+        P = grid(lam, mu)
+        cur = [P[i > j].sum(), P[i == j].sum(), P[i < j].sum()] + ([P[(i + j) > 2.5].sum()] if p_over25 is not None else [])
+        return float(np.sum((np.array(cur) - tgt) ** 2))
+
+    r = minimize(loss, np.log([1.4, 1.1]), method="Nelder-Mead", options={"xatol": 1e-4, "fatol": 1e-10})
+    lam, mu = np.exp(r.x)
+    return grid(lam, mu), float(lam), float(mu), float(r.fun)
+
+
 BLEND_W = 0.5  # model ağırlığı; kalan piyasa
 
 
 def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataFrame:
     """İç lig modelinin kapsadığı ve iddaa ile eşleşen her maç için TÜM marketleri fiyatlar.
     pred: attach_iddaa çıktısı (iddaa_event_id dolu), models: {lig: DixonColes}."""
-    if pred.empty or snap.markets.empty or "iddaa_event_id" not in pred.columns:
+    if pred.empty or snap.markets.empty:
         return pd.DataFrame()
     parts = []
-    for r in pred[pred["iddaa_event_id"].notna() & (pred["league"] != "UEFA")].itertuples():
-        m = models.get(r.league)
-        if m is None or r.home not in m._idx or r.away not in m._idx:
+    # UEFA satırlarında iddaa_event_id yok: iddaa'daki adlarla olay tablosundan bul
+    ev_idx = {}
+    if "iddaa_home" in pred.columns and not snap.events.empty:
+        ev_idx = {(e.home, e.away): int(e.event_id) for e in snap.events.itertuples()}
+    for r in pred.itertuples():
+        eid = getattr(r, "iddaa_event_id", float("nan"))
+        if r.league == "UEFA":
+            eid = ev_idx.get((getattr(r, "iddaa_home", None), getattr(r, "iddaa_away", None)), float("nan"))
+        if pd.isna(eid):
             continue
-        P = m.score_matrix(r.home, r.away)
-        lam, mu = m.rates(r.home, r.away)
-        t = price_table(snap.markets, int(r.iddaa_event_id), P, lam, mu)
+        if r.league == "UEFA":
+            ou = snap.markets[(snap.markets["event_id"] == eid) & (snap.markets["mkey"] == "2_101")]
+            ou = ou[ou["sov"].astype(float).round(2) == 2.5]
+            p_over = None
+            if len(ou) == 2 and set(ou["outcome"]) == {"Alt", "Üst"}:
+                inv = 1 / ou.set_index("outcome")["odd"]
+                p_over = float(inv["Üst"] / inv.sum())
+            P, lam, mu, err = grid_from_probs(r.p_h, r.p_d, r.p_a, p_over)
+            if err > 0.01:  # olasılıklara oturmadı (uç değerler): bu maçı atla
+                continue
+        else:
+            m = models.get(r.league)
+            if m is None or r.home not in m._idx or r.away not in m._idx:
+                continue
+            P = m.score_matrix(r.home, r.away)
+            lam, mu = m.rates(r.home, r.away)
+        t = price_table(snap.markets, int(eid), P, lam, mu)
         if t.empty:
             continue
         t.insert(0, "mac", f"{r.home} - {r.away}")

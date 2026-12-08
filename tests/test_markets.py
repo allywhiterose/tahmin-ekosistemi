@@ -56,3 +56,24 @@ def test_parse_all_markets_and_price_table():
     assert t.loc[t["mkey"] == "2_48", "guven"].iloc[0] == "model yok"   # korner modellenmiyor
     row = t[(t["mkey"] == "2_101") & (t["secim"] == "Üst")].iloc[0]
     assert abs(row["edge"] - (row["model_p"] * 1.75 - 1)) < 1e-12
+
+
+def test_grid_from_probs_matches_targets():
+    P, lam, mu, err = markets.grid_from_probs(0.50, 0.26, 0.24, 0.55)
+    i, j = np.indices(P.shape)
+    assert err < 1e-3
+    assert abs(P[i > j].sum() - 0.50) < 0.02 and abs(P[(i + j) > 2.5].sum() - 0.55) < 0.02
+    assert lam > mu
+
+
+def test_scan_prices_uefa_row_without_score_model():
+    from types import SimpleNamespace
+    ev = pd.DataFrame([{"event_id": 7, "home": "Lyon", "away": "Union SG"}])
+    rows = []
+    for out, o in [("Alt", 1.80), ("Üst", 1.95)]:
+        rows.append({"event_id": 7, "mkey": "2_101", "mname": "Alt/Üst", "sov": 2.5, "outcome": out, "odd": o, "margin": 1.07})
+    snap = SimpleNamespace(events=ev, markets=pd.DataFrame(rows))
+    pred = pd.DataFrame([{"league": "UEFA", "date": pd.Timestamp("2026-12-10"), "home": "Lyon", "away": "Union SG",
+                          "p_h": 0.50, "p_d": 0.27, "p_a": 0.23, "iddaa_home": "Lyon", "iddaa_away": "Union SG"}])
+    sc = markets.scan(pred, snap, {})
+    assert len(sc) == 2 and sc["model_p"].notna().all() and sc["blend_p"].notna().all()

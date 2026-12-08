@@ -206,6 +206,7 @@ def cmd_gunluk(a):
     if snap.ok:
         if not pred.empty:
             pred = iddaa.attach_iddaa(pred, snap, a.min_edge)
+        pred = _with_uefa(pred, snap, a.min_edge, a.db)
         try:  # tüm bahis türleri: doğrulama için en yüksek edge'leri logla
             from . import markets as mk_mod
             mods = predict.fit_league_models(data.load_matches(a.db), pd.Timestamp.today().normalize(), 365.0)
@@ -224,10 +225,9 @@ def cmd_gunluk(a):
                 for r in mc["legs"].itertuples():
                     print(f"[gunluk]   {r.mac} | {r.market} | {r.secim} @{r.oran:.2f} | p %{r.p*100:.0f} | edge {r.edge:+.3f}")
             else:
-                print("[gunluk] tüm marketler: fiyatlanacak eşleşen iç lig maçı yok")
+                print("[gunluk] tüm marketler: fiyatlanacak eşleşen maç yok")
         except Exception as exc:
             print(f"[gunluk] market taraması atlandı: {type(exc).__name__}: {exc}")
-        pred = _with_uefa(pred, snap, a.min_edge, a.db)
     if pred.empty:
         print("[gunluk] tahmin yok (fikstür/veri eksik)")
     else:

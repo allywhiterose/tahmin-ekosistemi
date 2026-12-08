@@ -129,7 +129,7 @@ def get_models(db_path: str, _mtime: float):
 
 def compute_scan():
     """Eşleşen iç lig maçları için tüm marketlerin fiyatı (iddaa canlı verisi yoksa boş)."""
-    if pred_iddaa is None or snap is None or snap.markets.empty or "iddaa_event_id" not in pred_iddaa.columns:
+    if pred_iddaa is None or snap is None or snap.markets.empty:
         return pd.DataFrame()
     try:
         return mk_mod.scan(pred_iddaa, snap, get_models(str(db), mtime))
@@ -356,12 +356,12 @@ with tab_mk:
     st.caption("iddaa'nın bu maç için sunduğu TÜM bahis türleri, modelin olasılığıyla karşılaştırılır. "
                "Tam maç marketleri Dixon-Coles skor dağılımından, yarı marketleri 'goller yarılara %45/%55 bölünür' "
                "varsayımıyla YAKLAŞIK hesaplanır. 1X2 dışındaki marketler geçmişte test edilmedi.")
-    if pred_iddaa is None or snap is None or snap.markets.empty or "iddaa_event_id" not in pred_iddaa.columns:
+    if pred_iddaa is None or snap is None or snap.markets.empty:
         st.info("Canlı iddaa verisi alınamadı veya eşleşen maç yok.")
     else:
         scan = compute_scan()
         if scan.empty:
-            st.info("İç lig modelinin kapsadığı ve iddaa'da bulunan maç yok.")
+            st.info("Modelin kapsadığı ve iddaa'da bulunan maç yok.")
         else:
             macs = list(dict.fromkeys(scan["mac"]))
             sel = st.selectbox("Maç", macs)
