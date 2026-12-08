@@ -189,18 +189,21 @@ def cmd_elo(a):
     params = elo.fit_params(matches) if not matches.empty else elo.EloParams()
     params.save()
     print(f"[elo] parametreler: {params}")
-    try:
-        rat = elo.current_ratings()
-    except Exception as exc:
-        print(f"[elo] güncel ClubElo alınamadı: {type(exc).__name__}: {exc}")
-        return
-    print(f"[elo] güncel ClubElo: {len(rat)} kulüp")
     snap = iddaa.get_snapshot(force=True)
     if not snap.ok:
         print(f"[elo] iddaa alınamadı: {snap.error}")
         return
     ev = snap.events[snap.events["competition"].map(elo.is_uefa_comp)]
     print(f"[elo] iddaa UEFA maçı: {len(ev)}")
+    for e in ev.sort_values("start_utc").itertuples():
+        print(f"[elo-iddaa] {e.start_utc:%d.%m %H:%M}Z {e.competition} | {e.home} - {e.away} | "
+              f"{e.iddaa_h:.2f} / {e.iddaa_d:.2f} / {e.iddaa_a:.2f}")
+    try:
+        rat = elo.current_ratings()
+    except Exception as exc:
+        print(f"[elo] güncel ClubElo alınamadı: {type(exc).__name__}: {exc}")
+        return
+    print(f"[elo] güncel ClubElo: {len(rat)} kulüp")
     ix = elo.Index(rat)
     for e in ev.itertuples():
         fh, fa = ix.find(e.home), ix.find(e.away)

@@ -60,13 +60,19 @@ def elo_probs(dr, p: EloParams) -> np.ndarray:
 
 
 # ------------------------------------------------------------ ClubElo erişimi
-def fetch_ratings(date, timeout: int = 40) -> pd.DataFrame:
-    req = urllib.request.Request(f"{CLUBELO}/{pd.Timestamp(date):%Y-%m-%d}",
-                                 headers={"User-Agent": "tahmin-ekosistemi"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        df = pd.read_csv(io.StringIO(r.read().decode("utf-8")))
-    df = df.rename(columns=lambda c: c.strip())
-    return df[["Club", "Country", "Elo"]].dropna()
+def fetch_ratings(date, timeout: int = 12) -> pd.DataFrame:
+    last = None
+    for base in ("https://api.clubelo.com", "http://api.clubelo.com"):
+        try:
+            req = urllib.request.Request(f"{base}/{pd.Timestamp(date):%Y-%m-%d}",
+                                         headers={"User-Agent": "tahmin-ekosistemi"})
+            with urllib.request.urlopen(req, timeout=timeout) as r:
+                df = pd.read_csv(io.StringIO(r.read().decode("utf-8")))
+            df = df.rename(columns=lambda c: c.strip())
+            return df[["Club", "Country", "Elo"]].dropna()
+        except Exception as exc:
+            last = exc
+    raise last  # type: ignore[misc]
 
 
 def _squash(s: str) -> str:
@@ -136,6 +142,11 @@ def fit_params(matches: pd.DataFrame, n_seasons_days: int = 730, step_days: int 
     m = matches[matches["res"].isin(list("HDA"))].dropna(subset=["odds_h", "odds_d", "odds_a"]).copy()
     end = m["date"].max()
     m = m[m["date"] >= end - pd.Timedelta(days=n_seasons_days)]
+    try:  # ClubElo ulaşılabilir mi? Değilse 26 indirmeyi boşuna bekleme
+        fetch_ratings(end)
+    except Exception as exc:
+        log(f"[elo] ClubElo'ya ulaşılamıyor ({type(exc).__name__}); varsayılan parametreler.")
+        return EloParams()
     dates = list(pd.date_range(m["date"].min() - pd.Timedelta(days=step_days), end, freq=f"{step_days}D"))
     log(f"[elo] {len(dates)} ClubElo anlık görüntüsü indiriliyor...")
     snaps = _snapshots(dates)
