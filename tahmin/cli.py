@@ -219,7 +219,7 @@ def cmd_gunluk(a):
                 for r in top.itertuples():
                     print(f"[gunluk]   {r.mac} | {r.market} | {r.secim} @{r.oran:.2f} | model %{r.model_p*100:.0f} "
                           f"| edge {r.edge:+.3f} | güven {r.guven}")
-                mc = coupon.build_mixed_coupon(pred, scan, 3, a.min_edge)
+                mc = coupon.build_mixed_coupon(pred, scan, a.legs, a.min_edge)
                 print(f"[gunluk] karma kupon (yan marketler dahil): {mc['n']} bacak"
                       + (f", oran {mc['odds']:.2f}, EV {mc['ev']*100:+.1f}%" if mc["n"] else ""))
                 for r in mc["legs"].itertuples():
@@ -324,12 +324,12 @@ def main(argv=None):
         a.db, _leagues(a.leagues), a.seasons))
 
     p = sub.add_parser("kupon", parents=[common], help="iddaa oranlarıyla kupon öner")
-    p.add_argument("--legs", type=int, default=3)
+    p.add_argument("--legs", type=int, default=2)
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_kupon)
 
     p = sub.add_parser("gunluk", parents=[common], help="paper trading: kaydet, sonuçlandır, karne")
-    p.add_argument("--legs", type=int, default=3)
+    p.add_argument("--legs", type=int, default=2)
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_gunluk)
 

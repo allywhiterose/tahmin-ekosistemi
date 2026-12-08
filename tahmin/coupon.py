@@ -9,17 +9,41 @@ from __future__ import annotations
 import pandas as pd
 
 from . import market
+from .config import CORE_LEAGUES
 
 PICK_TR = {"H": "MS 1", "D": "MS X", "A": "MS 2"}
 
+# Disiplin kuralları (araştırma: marj her bacakta çarpılır, Kelly/edge tahmini şişkindir)
+MAX_LEGS = 2          # en fazla 2 bacak; çoğu gün tek maç daha az marj öder
+MAX_TOTAL_ODDS = 10.0  # toplam oran üst sınırı
+MIN_LEG_PROB = 0.35   # bacak başına en az %35 olasılık (uzun şanslardan kaçın)
+UNTESTED_1X2_EDGE = 0.08   # backtest'i olmayan kaynaklar: UEFA yedek modeli, ek ligler
+UNTESTED_SIDE_EDGE = 0.10
+CORE_SIDE_EDGE = 0.06
+
+
+def tested(league) -> bool:
+    """Backtest/Stack ile doğrulanmış çekirdek ligler mi?"""
+    return league in CORE_LEAGUES
+
+
+def trim_legs(legs: pd.DataFrame, odds_col: str, max_legs: int = MAX_LEGS,
+              max_odds: float = MAX_TOTAL_ODDS) -> pd.DataFrame:
+    """En iyi max_legs bacağı al; toplam oran sınırı aşılırsa en zayıf (sondaki) bacağı at, en az 1 kalsın."""
+    legs = legs.head(max_legs)
+    while len(legs) > 1 and float(legs[odds_col].prod()) > max_odds:
+        legs = legs.iloc[:-1]
+    return legs
+
 
 def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float = 0.20,
-                   min_prob: float = 0.25) -> pd.DataFrame:
+                   min_prob: float = MIN_LEG_PROB) -> pd.DataFrame:
     """Value bacaklar. max_edge üstü 'şüpheli' (çoğu zaman model hatası), min_prob altı çok riskli."""
     if pred.empty or "iddaa_edge" not in pred.columns:
         return pd.DataFrame()
     d = pred[pred["iddaa_edge"].notna()].copy()
-    d = d[(d["iddaa_edge"] >= min_edge) & (d["iddaa_edge"] <= max_edge)]
+    floor = d["league"].map(lambda lg: min_edge if tested(lg) else max(min_edge, UNTESTED_1X2_EDGE))
+    d = d[(d["iddaa_edge"] >= floor) & (d["iddaa_edge"] <= max_edge)]
     if "bilinen_takim" in d.columns:
         d = d[d["bilinen_takim"] == True]  # noqa: E712
     pick_p = []
@@ -33,10 +57,11 @@ def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float =
     return d.sort_values("iddaa_edge", ascending=False).reset_index(drop=True)
 
 
-def build_coupon(pred: pd.DataFrame, max_legs: int = 3, min_edge: float = 0.03, max_edge: float = 0.20,
-                 min_prob: float = 0.25, bankroll: float = 1000.0, kelly_frac: float = 0.25,
+def build_coupon(pred: pd.DataFrame, max_legs: int = MAX_LEGS, min_edge: float = 0.03, max_edge: float = 0.20,
+                 min_prob: float = MIN_LEG_PROB, bankroll: float = 1000.0, kelly_frac: float = 0.25,
                  kelly_cap: float = 0.05) -> dict:
-    legs = candidate_legs(pred, min_edge, max_edge, min_prob).head(max_legs)
+    legs = candidate_legs(pred, min_edge, max_edge, min_prob)
+    legs = trim_legs(legs, "iddaa_odds", max_legs) if not legs.empty else legs
     if legs.empty:
         return {"legs": legs, "n": 0}
     odds = float(legs["iddaa_odds"].prod())
@@ -65,16 +90,17 @@ def format_coupon(c: dict) -> str:
 #  - olasılık modelin %50'si + marjsız piyasanın %50'si (blend_p); edge bu karışımdan hesaplanır
 #  - 1_1 (MS) satırı çıkarılır: MS 1X2 için zaten Stack modeli var
 #  - bir maçtan en fazla 1 bacak (aynı maçın bacakları bağımsız değildir)
-SIDE_MIN_EDGE = 0.04
 SIDE_MAX_EDGE = 0.25
 
 
-def side_candidates(scan: pd.DataFrame, min_edge: float = SIDE_MIN_EDGE, max_edge: float = SIDE_MAX_EDGE,
-                    min_prob: float = 0.30) -> pd.DataFrame:
+def side_candidates(scan: pd.DataFrame, min_edge: float = CORE_SIDE_EDGE, max_edge: float = SIDE_MAX_EDGE,
+                    min_prob: float = MIN_LEG_PROB) -> pd.DataFrame:
     if scan is None or scan.empty or "blend_edge" not in scan.columns:
         return pd.DataFrame()
     d = scan[(scan["guven"] == "orta") & (scan["mkey"] != "1_1") & scan["blend_p"].notna()].copy()
-    d = d[(d["blend_edge"] >= min_edge) & (d["blend_edge"] <= max_edge) & (d["blend_p"] >= min_prob)]
+    lg = d["league"] if "league" in d.columns else pd.Series("", index=d.index)
+    floor = lg.map(lambda x: min_edge if tested(x) else max(min_edge, UNTESTED_SIDE_EDGE))
+    d = d[(d["blend_edge"] >= floor) & (d["blend_edge"] <= max_edge) & (d["blend_p"] >= min_prob)]
     d = d[(d["oran"] >= 1.10) & (d["oran"] <= 6.0)]
     return d.sort_values("blend_edge", ascending=False).reset_index(drop=True)
 
@@ -96,9 +122,10 @@ def mixed_candidates(pred: pd.DataFrame, scan: pd.DataFrame, min_edge: float = 0
     return d.drop_duplicates("mac").reset_index(drop=True)
 
 
-def build_mixed_coupon(pred: pd.DataFrame, scan: pd.DataFrame, max_legs: int = 3, min_edge: float = 0.03,
+def build_mixed_coupon(pred: pd.DataFrame, scan: pd.DataFrame, max_legs: int = MAX_LEGS, min_edge: float = 0.03,
                        bankroll: float = 1000.0, kelly_frac: float = 0.25, kelly_cap: float = 0.05) -> dict:
-    legs = mixed_candidates(pred, scan, min_edge).head(max_legs)
+    legs = mixed_candidates(pred, scan, min_edge)
+    legs = trim_legs(legs, "oran", max_legs) if not legs.empty else legs
     if legs.empty:
         return {"legs": legs, "n": 0}
     odds = float(legs["oran"].prod())

@@ -167,7 +167,7 @@ def record(ledger: pd.DataFrame, pred: pd.DataFrame, now: datetime | None = None
     return led[COLS]
 
 
-def make_daily_coupon(ledger: pd.DataFrame, pred: pd.DataFrame, today: str, max_legs: int = 3,
+def make_daily_coupon(ledger: pd.DataFrame, pred: pd.DataFrame, today: str, max_legs: int = 2,
                       min_edge: float = 0.03, now: datetime | None = None) -> tuple[pd.DataFrame, dict | None]:
     """Bugün için henüz kupon yoksa value bacaklardan kupon kurar ve bacakları kilitler."""
     led = ledger.copy()

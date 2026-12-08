@@ -303,7 +303,7 @@ with tab_kp:
     if pred_iddaa is None or "iddaa_edge" not in pred_iddaa.columns:
         st.info("Kupon için canlı iddaa oranı gerekiyor; şu an alınamadı.")
     else:
-        legs_n = st.radio("En fazla kaç maç?", [1, 2, 3, 4], index=2, horizontal=True,
+        legs_n = st.radio("En fazla kaç maç?", [1, 2, 3], index=1, horizontal=True,
                           help="Her ek maç iddaa'nın ~%20 marjını tekrar öder; az maç = daha az kayıp.")
         c = coupon.build_coupon(pred_iddaa, legs_n, min_edge, bankroll=bankroll, kelly_frac=kelly_frac)
         if c["n"] == 0:
@@ -325,7 +325,9 @@ with tab_kp:
             k4.metric("Önerilen stake", f"{c['stake']:.0f}")
         st.caption("Beklenen değer, maçların bağımsız olduğu ve model olasılıklarının doğru olduğu varsayımıyla "
                    "hesaplanır. Model henüz piyasayı yendiğini kanıtlamadı (Backtest sekmesine bak). "
-                   "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır.")
+                   "%20 üstü edge'ler 'şüpheli' sayılıp kupondan çıkarılır. Kurallar: en fazla 2 bacak, toplam oran ≤10, "
+                   "bacak başına olasılık ≥%35; testsiz kaynaklarda (UEFA, ek ligler) 1X2 için edge ≥%8, "
+                   "yan marketlerde ≥%10.")
 
         st.divider()
         st.subheader("Karma kupon (yan marketler dahil)")
