@@ -215,6 +215,7 @@ def dc_predictions(snap, matches: pd.DataFrame, min_edge: float = 0.05, shrink: 
         o = np.array([e.iddaa_h, e.iddaa_d, e.iddaa_a], float)
         pm = market.devig(o, "power")
         p = (1 - shrink) * pd_ + shrink * pm
+        p = market.clamp_to_anchor(p, pm)  # testsiz model piyasadan en fazla 5 puan ayrılır
         evv = p * o - 1
         k = int(evv.argmax())
         rows.append({

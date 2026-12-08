@@ -61,3 +61,16 @@ def blend(p_model: np.ndarray, p_market: np.ndarray, w_market: float) -> np.ndar
     """Model ile piyasa olasılıklarını harmanlar (w_market=0 -> sadece model)."""
     p = (1 - w_market) * np.asarray(p_model) + w_market * np.asarray(p_market)
     return p / p.sum(axis=-1, keepdims=True)
+
+
+MAX_GAP = 0.05  # model olasılığı çapadan (marjsız piyasadan) en fazla 5 puan sapabilir
+
+
+def clamp_to_anchor(p, anchor, gap: float = MAX_GAP):
+    """Olasılık vektörünü çapa +/- gap aralığına kıs, sonra toplamı 1 yap.
+    Çapasız (piyasa dışı) modellerde sahte büyük edge'leri (mlb-sharp: çapasız model 30%+ uydurur) engeller."""
+    import numpy as np
+    p = np.asarray(p, float)
+    a = np.asarray(anchor, float)
+    q = np.clip(p, a - gap, a + gap)
+    return q / q.sum()

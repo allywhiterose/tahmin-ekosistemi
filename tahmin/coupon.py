@@ -16,6 +16,7 @@ PICK_TR = {"H": "MS 1", "D": "MS X", "A": "MS 2"}
 # Disiplin kuralları (araştırma: marj her bacakta çarpılır, Kelly/edge tahmini şişkindir)
 MAX_LEGS = 2          # en fazla 2 bacak; çoğu gün tek maç daha az marj öder
 MAX_TOTAL_ODDS = 10.0  # toplam oran üst sınırı
+MAX_EDGE = 0.12       # bunun üstü büyük olasılıkla kalibrasyon hatasıdır (mlb-sharp kuralı)
 MIN_LEG_PROB = 0.35   # bacak başına en az %35 olasılık (uzun şanslardan kaçın)
 UNTESTED_1X2_EDGE = 0.08   # backtest'i olmayan kaynaklar: UEFA yedek modeli, ek ligler
 UNTESTED_SIDE_EDGE = 0.10
@@ -36,7 +37,7 @@ def trim_legs(legs: pd.DataFrame, odds_col: str, max_legs: int = MAX_LEGS,
     return legs
 
 
-def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float = 0.20,
+def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float = MAX_EDGE,
                    min_prob: float = MIN_LEG_PROB) -> pd.DataFrame:
     """Value bacaklar. max_edge üstü 'şüpheli' (çoğu zaman model hatası), min_prob altı çok riskli."""
     if pred.empty or "iddaa_edge" not in pred.columns:
@@ -57,7 +58,7 @@ def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float =
     return d.sort_values("iddaa_edge", ascending=False).reset_index(drop=True)
 
 
-def build_coupon(pred: pd.DataFrame, max_legs: int = MAX_LEGS, min_edge: float = 0.03, max_edge: float = 0.20,
+def build_coupon(pred: pd.DataFrame, max_legs: int = MAX_LEGS, min_edge: float = 0.03, max_edge: float = MAX_EDGE,
                  min_prob: float = MIN_LEG_PROB, bankroll: float = 1000.0, kelly_frac: float = 0.25,
                  kelly_cap: float = 0.05) -> dict:
     legs = candidate_legs(pred, min_edge, max_edge, min_prob)
@@ -90,7 +91,7 @@ def format_coupon(c: dict) -> str:
 #  - olasılık modelin %50'si + marjsız piyasanın %50'si (blend_p); edge bu karışımdan hesaplanır
 #  - 1_1 (MS) satırı çıkarılır: MS 1X2 için zaten Stack modeli var
 #  - bir maçtan en fazla 1 bacak (aynı maçın bacakları bağımsız değildir)
-SIDE_MAX_EDGE = 0.25
+SIDE_MAX_EDGE = 0.12
 
 
 def side_candidates(scan: pd.DataFrame, min_edge: float = CORE_SIDE_EDGE, max_edge: float = SIDE_MAX_EDGE,

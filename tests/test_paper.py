@@ -25,7 +25,7 @@ def led0():
 
 def test_record_coupon_lock_settle_report():
     pred = pd.DataFrame([pred_row("A", "B", "2026-12-08", (0.60, 0.22, 0.18), (1.85, 3.4, 4.0)),
-                         pd.Series(pred_row("C", "D", "2026-12-08", (0.55, 0.25, 0.20), (2.05, 3.3, 4.2)))])
+                         pd.Series(pred_row("C", "D", "2026-12-08", (0.55, 0.25, 0.20), (2.00, 3.3, 4.2)))])
     led = paper.record(led0(), pred, NOW)
     assert len(led) == 2 and led["value"].all()
     led, c = paper.make_daily_coupon(led, pred, "2026-12-07", 3, 0.03, NOW)
@@ -38,7 +38,7 @@ def test_record_coupon_lock_settle_report():
     changed = pred.copy()
     changed["iddaa_odds"] = 1.5
     led3 = paper.record(led, changed, NOW)
-    assert list(led3["pick_odds"].astype(float)) == [1.85, 2.05]
+    assert list(led3["pick_odds"].astype(float)) == [1.85, 2.0]
     # sonuçlandırma
     matches = pd.DataFrame({"league": ["E0", "E0"], "date": pd.to_datetime(["2026-12-08"] * 2),
                             "home": ["A", "C"], "away": ["B", "D"], "res": ["H", "D"],
@@ -75,3 +75,15 @@ def test_settle_after_csv_roundtrip_with_empty_result(tmp_path, monkeypatch):
     matches = pd.DataFrame({"league": ["E0"], "date": pd.to_datetime(["2026-12-08"]),
                             "home": ["A"], "away": ["B"], "res": ["H"]})
     assert list(paper.settle(led, matches)["result"]) == ["H"]
+
+
+def test_bankroll_sim_and_gap_table():
+    v = pd.DataFrame({"date": pd.to_datetime(["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"]),
+                      "key": list("abcd"), "pick": ["H", "H", "D", "A"], "result": ["H", "A", "D", "A"],
+                      "pick_odds": [2.0, 2.0, 3.0, 2.5], "pick_p": [0.55, 0.55, 0.38, 0.45],
+                      "m_h": [0.45, 0.45, 0.28, 0.30], "m_d": [0.27, 0.27, 0.30, 0.30], "m_a": [0.28, 0.28, 0.42, 0.40]})
+    sim = paper.bankroll_sim(v)
+    assert set(sim) == {"sabit %1", "sabit %2", "çeyrek-Kelly"}
+    assert sim["sabit %1"]["son_kasa"] > 0 and 0 <= sim["sabit %1"]["max_dusus"] < 0.05
+    g = paper.gap_table(v)
+    assert g["n"].sum() == 4 and set(g["fark"].astype(str)) <= {"<2 puan", "2-5 puan", ">5 puan"}

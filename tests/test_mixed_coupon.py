@@ -83,14 +83,14 @@ def test_untested_leagues_need_higher_edge():
 
 
 def test_min_prob_and_max_legs_and_odds_cap():
-    p = _pred([{"iddaa_odds": 3.0, "iddaa_edge": 0.15, "p_h": 0.38},
-               {"iddaa_odds": 3.0, "iddaa_edge": 0.12, "p_h": 0.37},
-               {"iddaa_odds": 3.0, "iddaa_edge": 0.11, "p_h": 0.20}])  # p < %35 -> elenir
+    p = _pred([{"iddaa_odds": 3.0, "iddaa_edge": 0.11, "p_h": 0.38},
+               {"iddaa_odds": 3.0, "iddaa_edge": 0.10, "p_h": 0.37},
+               {"iddaa_odds": 3.0, "iddaa_edge": 0.09, "p_h": 0.20}])  # p < %35 -> elenir
     c = coupon.build_coupon(p)
     assert c["n"] == 2                                   # varsayılan en fazla 2 bacak
     assert abs(c["odds"] - 9.0) < 1e-9
-    p2 = _pred([{"iddaa_odds": 3.4, "iddaa_edge": 0.15, "p_h": 0.40},
-                {"iddaa_odds": 3.4, "iddaa_edge": 0.12, "p_h": 0.39}])  # 3.4*3.4=11.56 > 10 -> tek bacak
+    p2 = _pred([{"iddaa_odds": 3.4, "iddaa_edge": 0.11, "p_h": 0.40},
+                {"iddaa_odds": 3.4, "iddaa_edge": 0.10, "p_h": 0.39}])  # 3.4*3.4=11.56 > 10 -> tek bacak
     c2 = coupon.build_coupon(p2)
     assert c2["n"] == 1 and c2["odds"] == 3.4
 
@@ -102,3 +102,18 @@ def test_side_untested_league_needs_ten_percent():
     assert coupon.side_candidates(s).empty               # ek ligde %8 < %10
     s["league"] = "E0"
     assert not coupon.side_candidates(s).empty           # çekirdek ligde %8 >= %6
+
+
+def test_edge_above_cap_is_rejected():
+    p = _pred([{"iddaa_edge": 0.13, "p_h": 0.45}, {"iddaa_edge": 0.11, "p_h": 0.40}])
+    c = coupon.candidate_legs(p, 0.03)
+    assert len(c) == 1 and abs(c["iddaa_edge"].iloc[0] - 0.11) < 1e-9
+
+
+def test_clamp_to_anchor_limits_gap_and_sums_to_one():
+    import numpy as np
+    from tahmin import market
+    anchor = np.array([0.28, 0.30, 0.42])
+    q = market.clamp_to_anchor([0.53, 0.20, 0.27], anchor)
+    assert abs(q.sum() - 1) < 1e-12
+    assert q[0] <= 0.28 + 0.05 + 0.03   # normalizasyon sonrası bile çapaya yakın kalır

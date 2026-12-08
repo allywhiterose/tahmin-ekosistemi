@@ -269,6 +269,9 @@ def report(ledger: pd.DataFrame) -> dict:
                 evs.append(pm["HDA".index(r.pick)] * float(r.pick_odds) - 1)
             out["value"]["close_ev"] = float(np.mean(evs))
             out["value"]["n_close"] = len(cl)
+    if len(v):
+        out["sim"] = bankroll_sim(v)
+        out["gap"] = gap_table(v)
     # kuponlar
     cp = s[s["coupon_id"].notna() & (s["coupon_id"].astype(str) != "")]
     allc = ledger[ledger["coupon_id"].notna() & (ledger["coupon_id"].astype(str) != "")]
@@ -291,6 +294,49 @@ def report(ledger: pd.DataFrame) -> dict:
     return out
 
 
+def bankroll_sim(v: pd.DataFrame, start: float = 1000.0, frac: float = 0.25, cap: float = 0.05) -> dict:
+    """Defterdeki value bahislerini tarih sırasıyla üç stake kuralıyla yeniden oynatır:
+    sabit %1, sabit %2, çeyrek-Kelly (üst sınır %5). Bileşik büyür; bitiş kasası, ROI ve en büyük düşüş."""
+    d = v.sort_values(["date", "key"]) if "date" in v.columns else v
+    win = (d["pick"] == d["result"]).to_numpy()
+    odds = d["pick_odds"].astype(float).to_numpy()
+    prob = d["pick_p"].astype(float).to_numpy()
+    res = {}
+    for name in ("sabit %1", "sabit %2", "çeyrek-Kelly"):
+        bank, peak, dd, staked = start, start, 0.0, 0.0
+        for w, o, p in zip(win, odds, prob):
+            if name == "sabit %1":
+                f = 0.01
+            elif name == "sabit %2":
+                f = 0.02
+            else:
+                f = float(min(cap, max(0.0, frac * (p * o - 1) / (o - 1)))) if o > 1 else 0.0
+            stake = bank * f
+            staked += stake
+            bank += stake * (o - 1) if w else -stake
+            peak = max(peak, bank)
+            dd = max(dd, (peak - bank) / peak)
+        res[name] = {"son_kasa": bank, "getiri": bank / start - 1, "roi": (bank - start) / staked if staked else 0.0,
+                     "max_dusus": dd}
+    return res
+
+
+def gap_table(v: pd.DataFrame) -> pd.DataFrame:
+    """Model olasılığı ile piyasa olasılığı arasındaki fark büyüdükçe sonuçlar nasıl? (mlb-kalshi-bot dersi:
+    model, piyasadan en çok ayrıldığı maçlarda kalibrasyonu bozuk çıkabilir.)"""
+    m = v[["m_h", "m_d", "m_a"]].to_numpy(float)
+    idx = v["pick"].map({"H": 0, "D": 1, "A": 2}).to_numpy()
+    mk = m[np.arange(len(v)), idx]
+    gap = v["pick_p"].astype(float).to_numpy() - mk
+    win = (v["pick"] == v["result"]).to_numpy()
+    ret = np.where(win, v["pick_odds"].astype(float).to_numpy() - 1, -1.0)
+    ok = ~np.isnan(gap)
+    bins = pd.cut(gap[ok], [-1, 0.02, 0.05, 1], labels=["<2 puan", "2-5 puan", ">5 puan"])
+    df = pd.DataFrame({"fark": bins, "win": win[ok], "ret": ret[ok]})
+    t = df.groupby("fark", observed=True).agg(n=("win", "size"), isabet=("win", "mean"), roi=("ret", "mean"))
+    return t.reset_index()
+
+
 def format_report(rep: dict) -> str:
     L = [f"Defter: {rep['n_total']} maç kaydı, {rep['n_settled']} sonuçlandı"]
     if rep["n_settled"] == 0:
@@ -307,6 +353,13 @@ def format_report(rep: dict) -> str:
         L.append(f"Value bahisleri: {v['n']} adet, isabet %{v['hit'] * 100:.0f} (beklenen %{v['exp_hit'] * 100:.0f}), "
                  f"ort. oran {v['avg_odds']:.2f}, ROI %{v['roi'] * 100:+.1f}"
                  + (f", kapanış-EV %{v['close_ev'] * 100:+.1f}" if "close_ev" in v else ""))
+    if "sim" in rep:
+        L.append("Kasa simülasyonu (1000 başlangıç): " + "; ".join(
+            f"{k} {x['son_kasa']:.0f} (getiri %{x['getiri'] * 100:+.1f}, maks. düşüş %{x['max_dusus'] * 100:.0f})"
+            for k, x in rep["sim"].items()))
+    if "gap" in rep and len(rep["gap"]):
+        L.append("Model-piyasa farkına göre: " + "; ".join(
+            f"{r.fark}: {r.n} bahis, isabet %{r.isabet * 100:.0f}, ROI %{r.roi * 100:+.0f}" for r in rep["gap"].itertuples()))
     if "coupon_stats" in rep:
         c = rep["coupon_stats"]
         L.append(f"Kuponlar: {c['n']} kupon, {c['n_done']} bitti, {c['won']} tuttu (beklenen {c['exp_won']:.1f}), "

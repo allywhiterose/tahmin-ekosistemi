@@ -175,6 +175,7 @@ def grid_from_probs(p_h: float, p_d: float, p_a: float, p_over25: float | None =
 
 
 BLEND_W = 0.5  # model ağırlığı; kalan piyasa
+MAX_GAP = 0.05  # blend piyasanın marjsız olasılığından en fazla bu kadar ayrılabilir
 
 
 def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataFrame:
@@ -225,6 +226,8 @@ def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataF
     gkey = [df["mac"], df["mkey"], df["sov"].astype(object).where(df["sov"].notna(), "-")]  # None da bir grup olsun
     df["fair_p"] = (inv / inv.groupby(gkey).transform("sum")) * tgt
     # modeli piyasaya %50 çek (Stack mantığı): yan marketlerde ham model test edilmedi
-    df["blend_p"] = np.where(df["model_p"].notna(), BLEND_W * df["model_p"] + (1 - BLEND_W) * df["fair_p"], np.nan)
+    raw = BLEND_W * df["model_p"] + (1 - BLEND_W) * df["fair_p"]
+    capped = np.clip(raw, df["fair_p"] - MAX_GAP, df["fair_p"] + MAX_GAP)  # piyasadan en fazla 5 puan sapma
+    df["blend_p"] = np.where(df["model_p"].notna(), capped, np.nan)
     df["blend_edge"] = df["blend_p"] * df["oran"] - 1
     return df[df["model_p"].fillna(0) >= min_p]

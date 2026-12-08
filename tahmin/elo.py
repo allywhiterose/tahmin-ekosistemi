@@ -231,6 +231,7 @@ def uefa_predictions(snap, ratings: pd.DataFrame, params: EloParams, min_edge: f
         pm = market.devig(o, "power")
         pe = elo_probs([fh[1] - fa[1]], params)[0]
         p = (1 - params.shrink) * pe + params.shrink * pm
+        p = market.clamp_to_anchor(p, pm)  # testsiz model piyasadan en fazla 5 puan ayrılır
         evv = p * o - 1
         k = int(evv.argmax())
         rows.append({
