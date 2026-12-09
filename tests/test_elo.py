@@ -39,3 +39,24 @@ def test_uefa_predictions():
     assert len(d) == 1 and d.iloc[0]["league"] == "UEFA"          # yalnızca UEFA maçı alınır
     assert abs(d[["p_h", "p_d", "p_a"]].iloc[0].sum() - 1) < 1e-9
     assert elo.is_uefa_comp("UEFA Avrupa Ligi") and not elo.is_uefa_comp("UEFA Gençlik Ligi")
+
+
+def test_stale_ratings_lean_on_market(monkeypatch):
+    """Bayat (45+ gün) Elo'da piyasa ağırlığı en az 0.8 olur ve etiket 'bayat' der."""
+    import pandas as pd
+    from tahmin import elo
+    ev = pd.DataFrame([{"competition": "UEFA Şampiyonlar Ligi", "home": "Arsenal", "away": "LASK",
+                        "iddaa_h": 1.5, "iddaa_d": 4.0, "iddaa_a": 6.0,
+                        "start_utc": pd.Timestamp("2026-12-10 20:00")}])
+
+    class Snap:
+        events = ev
+    rat = pd.DataFrame({"Club": ["Arsenal", "LASK"], "Country": ["ENG", "AUT"], "Elo": [2050.0, 1420.0]})
+    fresh = rat.copy(); fresh.attrs["age_days"] = 0
+    stale = rat.copy(); stale.attrs["age_days"] = 300
+    pf = elo.uefa_predictions(Snap, fresh, elo.EloParams(shrink=0.5))
+    ps = elo.uefa_predictions(Snap, stale, elo.EloParams(shrink=0.5))
+    assert ps.iloc[0]["model_kullanilan"] == "Elo(bayat)+piyasa"
+    assert pf.iloc[0]["model_kullanilan"] == "Elo+piyasa"
+    # bayatta model piyasaya daha yakın
+    assert abs(ps.iloc[0]["p_h"] - ps.iloc[0]["m_h"]) <= abs(pf.iloc[0]["p_h"] - pf.iloc[0]["m_h"]) + 1e-9

@@ -75,6 +75,38 @@ def fetch_ratings(date, timeout: int = 12) -> pd.DataFrame:
     raise last  # type: ignore[misc]
 
 
+MIRROR = "https://github.com/tonyelhabr/club-rankings/releases/download/club-rankings/clubelo-club-rankings.csv"
+MIRROR_TAIL = 700_000  # dosyanın son ~700 KB'ı en son tarihin tüm kulüplerini içerir
+
+
+def fetch_mirror_ratings(timeout: int = 60) -> pd.DataFrame:
+    """ClubElo kapalıyken: ClubElo'yu günlük kopyalayan GitHub yansısının SON tarihli ratingleri.
+
+    Dosya ~50 MB; akıtarak okunur, yalnızca son parça tutulur. Sonuç .attrs içinde 'age_days' (yansının
+    son tarihi bugünden kaç gün eski) taşır — bayat veri modelde daha az ağırlık alır.
+    """
+    req = urllib.request.Request(MIRROR, headers={"User-Agent": "tahmin-ekosistemi"})
+    tail = b""
+    with urllib.request.urlopen(req, timeout=timeout) as r:
+        while True:
+            chunk = r.read(1 << 20)
+            if not chunk:
+                break
+            tail = (tail + chunk)[-MIRROR_TAIL:]
+    text = tail.decode("utf-8", "ignore")
+    body = text.split("\n", 1)[1] if "\n" in text else text  # ilk satır kesik olabilir
+    df = pd.read_csv(io.StringIO(body), header=None, on_bad_lines="skip",
+                     names=["Rank", "Club", "Country", "Level", "Elo", "From", "To", "date", "updated_at"])
+    df = df.dropna(subset=["Club", "Elo", "date"])
+    df["Elo"] = pd.to_numeric(df["Elo"], errors="coerce")
+    df = df.dropna(subset=["Elo"])
+    last = df["date"].max()
+    out = df[df["date"] == last][["Club", "Country", "Elo"]].reset_index(drop=True)
+    out.attrs["age_days"] = int((pd.Timestamp.now("UTC").tz_localize(None).normalize() - pd.Timestamp(last)).days)
+    out.attrs["source"] = f"yansı {last}"
+    return out
+
+
 def _squash(s: str) -> str:
     return s.replace(" ", "")
 
@@ -222,6 +254,10 @@ def uefa_predictions(snap, ratings: pd.DataFrame, params: EloParams, min_edge: f
         return pd.DataFrame(columns=cols)
     ev = ev[ev["competition"].map(is_uefa_comp)]
     idx = Index(ratings)
+    age = ratings.attrs.get("age_days", 0)
+    stale = age > 45  # bayat Elo: piyasaya daha çok yaslan
+    shrink = max(params.shrink, 0.8) if stale else params.shrink
+    label = "Elo(bayat)+piyasa" if stale else "Elo+piyasa"
     rows = []
     for e in ev.itertuples():
         fh, fa = idx.find(e.home), idx.find(e.away)
@@ -230,14 +266,14 @@ def uefa_predictions(snap, ratings: pd.DataFrame, params: EloParams, min_edge: f
         o = np.array([e.iddaa_h, e.iddaa_d, e.iddaa_a], float)
         pm = market.devig(o, "power")
         pe = elo_probs([fh[1] - fa[1]], params)[0]
-        p = (1 - params.shrink) * pe + params.shrink * pm
+        p = (1 - shrink) * pe + shrink * pm
         p = market.clamp_to_anchor(p, pm)  # testsiz model piyasadan en fazla 5 puan ayrılır
         evv = p * o - 1
         k = int(evv.argmax())
         rows.append({
             "league": "UEFA", "date": pd.Timestamp(e.start_utc).normalize(), "home": e.home, "away": e.away,
             "p_h": p[0], "p_d": p[1], "p_a": p[2], "m_h": pm[0], "m_d": pm[1], "m_a": pm[2],
-            "model_kullanilan": "Elo+piyasa", "bilinen_takim": True,
+            "model_kullanilan": label, "bilinen_takim": True,
             "iddaa_h": o[0], "iddaa_d": o[1], "iddaa_a": o[2], "iddaa_start_utc": e.start_utc,
             "iddaa_home": e.home, "iddaa_away": e.away, "match_score": 1.0,
             "iddaa_pick": "HDA"[k], "iddaa_odds": o[k], "iddaa_edge": evv[k],
@@ -253,6 +289,12 @@ def current_ratings(max_age_hours: float = 6.0) -> pd.DataFrame:
     import time
     if _rcache["df"] is not None and time.time() - _rcache["t"] < max_age_hours * 3600:
         return _rcache["df"]
-    df = fetch_ratings(pd.Timestamp.now("UTC").tz_localize(None).normalize())
+    try:
+        df = fetch_ratings(pd.Timestamp.now("UTC").tz_localize(None).normalize())
+        df.attrs["age_days"] = 0
+    except Exception as exc:
+        print(f"[elo] ClubElo erişilemedi ({type(exc).__name__}); GitHub yansısı deneniyor")
+        df = fetch_mirror_ratings()
+        print(f"[elo] yansı kullanıldı: {len(df)} kulüp, {df.attrs['source']} ({df.attrs['age_days']} gün eski)")
     _rcache.update(t=time.time(), df=df)
     return df
