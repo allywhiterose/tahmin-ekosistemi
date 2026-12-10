@@ -33,10 +33,15 @@ STAT_MAP = {"h_shots": "HS", "a_shots": "AS", "h_sot": "HST", "a_sot": "AST",
             "h_corn": "HC", "a_corn": "AC", "h_foul": "HF", "a_foul": "AF",
             "h_yel": "HY", "a_yel": "AY", "h_red": "HR", "a_red": "AR"}
 
+# keskin piyasa (Pinnacle) ve piyasa ortalaması: 1X2 ve 2.5 alt/üst — iddaa'yı kıyaslamak için çapa
+SHARP_MAP = {"ps_h": "PSH", "ps_d": "PSD", "ps_a": "PSA", "ps_over": "P>2.5", "ps_under": "P<2.5",
+             "avg_h": "AvgH", "avg_d": "AvgD", "avg_a": "AvgA", "avg_over": "Avg>2.5", "avg_under": "Avg<2.5"}
+
 MATCH_COLS = (
     ["league", "season", "date", "home", "away", "hg", "ag", "res"]
     + [f"{p}_{o}" for p in _ODDS_MAP for o in "hda"]
     + list(STAT_MAP)
+    + list(SHARP_MAP)
     + ["book_open", "book_close"]
 )
 
@@ -87,7 +92,7 @@ def normalize(raw: pd.DataFrame, league: str, season: str) -> pd.DataFrame:
             df["book_open"] = src
         elif target == "close":
             df["book_close"] = src
-    for tgt, col in STAT_MAP.items():
+    for tgt, col in {**STAT_MAP, **SHARP_MAP}.items():
         df[tgt] = pd.to_numeric(raw[col], errors="coerce") if col in raw.columns else np.nan
     df = df.dropna(subset=["date"])
     return df[MATCH_COLS].reset_index(drop=True)

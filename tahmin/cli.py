@@ -197,6 +197,13 @@ def _profiles_step(scan, matches):
     from datetime import datetime, timedelta, timezone
     from . import profile_ledger as pl, profiles
     try:
+        pool = profiles.leg_pool(scan)
+        if not pool.empty:
+            print("[gunluk] olasılık kaynakları: " + ", ".join(f"{k} {v}" for k, v in pool["kaynak"].value_counts().items()))
+        sv = profiles.sharp_values(scan, 0.02)
+        print(f"[gunluk] PINNACLE'A GÖRE DEĞER: {len(sv)} seçim")
+        for r in sv.head(10).itertuples():
+            print(f"[gunluk]   {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} (adil {r.adil_oran:.2f}) | değer {r.blend_edge:+.1%}")
         res = profiles.build_all(scan, budget=1000.0)
         print("[gunluk] RİSK PROFİLLERİ (1000 TL örnek bütçe)")
         print("[gunluk] " + profiles.format_all(res, 1000.0).replace("\n", "\n[gunluk] "))

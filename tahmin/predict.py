@@ -5,7 +5,9 @@ import numpy as np
 import pandas as pd
 
 from . import market
-from .data import connect, load_matches
+from .data import SHARP_MAP, connect, load_matches
+
+SHARP_COLS = list(SHARP_MAP)
 from .features import KEYS, build_features
 from .model import DixonColes
 from .stacking import STACK_COLS, fit_from_backtest
@@ -54,7 +56,8 @@ def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
                      "bilinen_takim": r.home in m._idx and r.away in m._idx,
                      "odds_h": r.odds_h, "odds_d": r.odds_d, "odds_a": r.odds_a,
                      "bet_h": getattr(r, f"{odds_prefix}_h"), "bet_d": getattr(r, f"{odds_prefix}_d"),
-                     "bet_a": getattr(r, f"{odds_prefix}_a"), "res": None})
+                     "bet_a": getattr(r, f"{odds_prefix}_a"), "res": None,
+                     **{c: getattr(r, c, np.nan) for c in SHARP_COLS}})
     if not rows:
         return pd.DataFrame()
     df = pd.DataFrame(rows)
@@ -82,7 +85,7 @@ def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
         base = np.array([r["odds_h"], r["odds_d"], r["odds_a"]], dtype=float)
         bet = np.array([r["bet_h"], r["bet_d"], r["bet_a"]], dtype=float)
         rec = {k: r[k] for k in ["league", "date", "home", "away", "p_h", "p_d", "p_a", "p_over25",
-                                 "p_btts", "xg_h", "xg_a", "bilinen_takim", "model_kullanilan"]}
+                                 "p_btts", "xg_h", "xg_a", "bilinen_takim", "model_kullanilan", *SHARP_COLS]}
         if r["model_kullanilan"] == "Stack":
             rec.update({"s_h": r["s_h"], "s_d": r["s_d"], "s_a": r["s_a"]})
         if np.isnan(base).any() or np.isnan(bet).any():

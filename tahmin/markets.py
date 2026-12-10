@@ -178,6 +178,28 @@ BLEND_W = 0.5  # model ağırlığı; kalan piyasa
 MAX_GAP = 0.05  # blend piyasanın marjsız olasılığından en fazla bu kadar ayrılabilir
 
 
+def _add_sharp(t: pd.DataFrame, row: dict) -> None:
+    """Pinnacle (yoksa ortalama) marjsız olasılığı: doğrudan fiyatlanan seçimlerde kendisi, diğerlerinde
+    keskin 1X2 + 2.5 alt/üst'e oturtulan skor dağılımından türetilir."""
+    from . import sharp
+    t["sharp_p"], t["sharp_tip"], t["sharp_src"] = np.nan, None, None
+    f = sharp.fair_from_row(row)
+    if f is None:
+        return
+    P, lam, mu, err = grid_from_probs(f["h"], f["d"], f["a"], f["over25"])
+    derived = price_event(P, lam, mu) if err <= 0.01 else {}
+    for i, x in t.iterrows():
+        sov = _fmt_sov(x["sov"])
+        dp = sharp.direct_prob(f, x["mkey"], sov, x["secim"])
+        if dp is not None:
+            t.at[i, "sharp_p"], t.at[i, "sharp_tip"] = dp, "doğrudan"
+        elif (x["mkey"], sov, x["secim"]) in derived:
+            t.at[i, "sharp_p"], t.at[i, "sharp_tip"] = derived[(x["mkey"], sov, x["secim"])][0], "türetilmiş"
+        else:
+            continue
+        t.at[i, "sharp_src"] = f["src"]
+
+
 def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataFrame:
     """İç lig modelinin kapsadığı ve iddaa ile eşleşen her maç için TÜM marketleri fiyatlar.
     pred: attach_iddaa çıktısı (iddaa_event_id dolu), models: {lig: DixonColes}."""
@@ -194,6 +216,7 @@ def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataF
             eid = ev_idx.get((getattr(r, "iddaa_home", None), getattr(r, "iddaa_away", None)), float("nan"))
         if pd.isna(eid):
             continue
+        no_model = False
         if r.league == "UEFA":
             ou = snap.markets[(snap.markets["event_id"] == eid) & (snap.markets["mkey"] == "2_101")]
             ou = ou[ou["sov"].astype(float).round(2) == 2.5]
@@ -206,13 +229,24 @@ def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataF
                 continue
         else:
             m = models.get(r.league)
-            if m is None or r.home not in m._idx or r.away not in m._idx:
-                continue
-            P = m.score_matrix(r.home, r.away)
-            lam, mu = m.rates(r.home, r.away)
+            no_model = m is None or r.home not in m._idx or r.away not in m._idx
+            if no_model:  # model takımı tanımıyor: Pinnacle varsa yalnızca keskin fiyatla devam
+                from . import sharp
+                f = sharp.fair_from_row(r._asdict())
+                if f is None:
+                    continue
+                P, lam, mu, err = grid_from_probs(f["h"], f["d"], f["a"], f["over25"])
+                if err > 0.01:
+                    continue
+            else:
+                P = m.score_matrix(r.home, r.away)
+                lam, mu = m.rates(r.home, r.away)
         t = price_table(snap.markets, int(eid), P, lam, mu)
         if t.empty:
             continue
+        if r.league != "UEFA" and no_model:
+            t["model_p"], t["edge"] = np.nan, np.nan
+        _add_sharp(t, r._asdict())
         t.insert(0, "mac", f"{r.home} - {r.away}")
         t.insert(1, "tarih", r.date)
         t.insert(2, "league", r.league)

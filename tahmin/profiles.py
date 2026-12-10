@@ -25,6 +25,7 @@ LEG_MAX_EDGE = 0.12
 #   yarı marketleri (1. yarı, İY/MS, iki yarı)     : en fazla 2 puan  (yarı dağılımı yaklaşık)
 # Korner/kart gibi skordan türetilemeyen marketler fiyatlanamaz, havuza giremez.
 SIMPLE_MKEYS = ("1_1", "2_92", "2_101", "2_89")
+STALE_GAP = 0.08
 GAP = {"basit": 0.05, "tam maç (özel)": 0.03, "yarı": 0.02}
 POOL_SIZE = 30          # kombinasyon aramasına giren en iyi bacak sayısı
 DAILY_CAP = 0.05        # günlük toplam stake üst sınırı (bütçe oranı)
@@ -59,14 +60,27 @@ PROFILE_BY_KEY = {p.key: p for p in PROFILES}
 
 def leg_pool(scan: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFrame:
     """Tüm marketlerden oynanabilir bacak havuzu (maç başına tüm seçenekler, sonra maç başına tekilleşir)."""
-    if scan is None or scan.empty or "blend_p" not in scan.columns:
+    if scan is None or scan.empty or "fair_p" not in scan.columns:
         return pd.DataFrame()
-    d = scan[scan["model_p"].notna() & scan["fair_p"].notna()].copy()
+    d = scan[scan["fair_p"].notna()].copy()
+    for c in ("sharp_p", "sharp_tip", "sharp_src"):
+        if c not in d.columns:
+            d[c] = np.nan
+    d = d[d["model_p"].notna() | d["sharp_p"].notna()]
     d["tur"] = np.where(d["mkey"].isin(SIMPLE_MKEYS), "basit",
                         np.where(d["guven"] == "orta", "tam maç (özel)", "yarı"))
     gap = d["tur"].map(GAP)
-    raw = 0.5 * d["model_p"] + 0.5 * d["fair_p"]
-    d["blend_p"] = np.clip(raw, d["fair_p"] - gap, d["fair_p"] + gap)
+    # olasılık kaynağı, güvenilirlik sırasıyla
+    model_p = np.clip(0.5 * d["model_p"] + 0.5 * d["fair_p"], d["fair_p"] - gap, d["fair_p"] + gap)
+    deriv_p = np.clip(0.5 * d["sharp_p"] + 0.5 * d["fair_p"], d["fair_p"] - gap, d["fair_p"] + gap)
+    pin = (d["sharp_tip"] == "doğrudan") & (d["sharp_src"] == "Pinnacle")
+    avg = (d["sharp_tip"] == "doğrudan") & (d["sharp_src"] == "Ortalama")
+    der = d["sharp_tip"] == "türetilmiş"
+    d["blend_p"] = np.select([pin, avg, der], [d["sharp_p"],
+                             np.clip(d["sharp_p"], d["fair_p"] - 0.05, d["fair_p"] + 0.05), deriv_p], model_p)
+    d["kaynak"] = np.select([pin, avg, der], ["Pinnacle", "piyasa ort.", "Pinnacle-türetilmiş"], "model")
+    # Pinnacle ile iddaa 8 puandan fazla ayrışıyorsa: eski oran ya da yanlış eşleşme -> güvenme
+    d = d[~(pin & ((d["sharp_p"] - d["fair_p"]).abs() > STALE_GAP))]
     d["blend_edge"] = d["blend_p"] * d["oran"] - 1
     d = d[(d["oran"] >= 1.10) & (d["oran"] <= 8.0) & (d["blend_edge"] <= LEG_MAX_EDGE)]
     now = now if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
@@ -155,5 +169,16 @@ def format_all(res: list[dict], budget: float) -> str:
                      f"EV %{c['ev'] * 100:+.1f} (piyasaya göre %{c['ev_piyasa'] * 100:+.1f}) | "
                      f"stake {c['stake']:.0f} TL -> {c['kazanc']:.0f} TL")
         for r in c["legs"].itertuples():
-            lines.append(f"    {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} | %{r.blend_p * 100:.0f} | {r.tur}")
+            lines.append(f"    {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} | %{r.blend_p * 100:.0f} | {r.tur} | {r.kaynak}")
     return "\n".join(lines)
+
+
+def sharp_values(scan: pd.DataFrame, min_edge: float = 0.02, now: pd.Timestamp | None = None) -> pd.DataFrame:
+    """iddaa oranı Pinnacle'ın ADİL oranından yüksek olan seçimler (doğrudan fiyatlananlar).
+    Bu, kanıtlanmış tek gerçek 'değer' türüdür: kendi modelimize ihtiyaç duymaz."""
+    pool = leg_pool(scan, now)
+    if pool.empty:
+        return pool
+    v = pool[(pool["kaynak"] == "Pinnacle") & (pool["blend_edge"] >= min_edge)].copy()
+    v["adil_oran"] = 1 / v["blend_p"]
+    return v.sort_values("blend_edge", ascending=False).reset_index(drop=True)

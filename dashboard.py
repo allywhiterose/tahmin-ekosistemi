@@ -319,7 +319,28 @@ with tab_km:
     if pred_iddaa is None or snap is None or snap.markets.empty:
         st.info("Canlı iddaa verisi yok; kupon kurulamıyor.")
     else:
-        res = profiles.build_all(compute_scan(), budget)
+        scan_all = compute_scan()
+        st.subheader("Pinnacle'a göre değer (en güvenilir sinyal)")
+        st.caption("iddaa oranı, dünyanın en keskin bahisçisi Pinnacle'ın marjsız (adil) oranından YÜKSEK olan seçimler. "
+                   "Kendi modelimize dayanmaz; uzun vadede kazandırdığı akademik olarak gösterilmiş tek yöntem budur. "
+                   "Pinnacle oranları football-data'dan gelir ve birkaç saat eski olabilir: oynamadan önce oranın hâlâ "
+                   "'Adil oran'ın üstünde olduğunu kontrol et. UEFA maçları bu kaynakta yok.")
+        sv = profiles.sharp_values(scan_all, 0.02)
+        if sv.empty:
+            st.info("Şu an iddaa'nın Pinnacle'dan pahalı fiyatladığı bir seçim yok (en sık sonuç budur).")
+        else:
+            x = sv[["mac", "bahis", "secim", "oran", "adil_oran", "blend_p", "blend_edge", "kickoff"]].copy()
+            x["blend_p"] *= 100
+            x["blend_edge"] *= 100
+            x["kickoff"] = (pd.to_datetime(x["kickoff"], errors="coerce") + pd.Timedelta(hours=3)).dt.strftime("%d.%m %H:%M")
+            st.dataframe(x, hide_index=True, width="stretch", column_config={
+                "mac": "Maç", "bahis": "Bahis", "secim": "Seçim", "kickoff": "Başlama (TR)",
+                "oran": st.column_config.NumberColumn("iddaa", format="%.2f"),
+                "adil_oran": st.column_config.NumberColumn("Adil oran", format="%.2f"),
+                "blend_p": st.column_config.NumberColumn("Olasılık", format="%.0f%%"),
+                "blend_edge": st.column_config.NumberColumn("Değer", format="%+.1f%%")})
+        st.divider()
+        res = profiles.build_all(scan_all, budget)
         tot = sum(c.get("stake", 0) for c in res)
         st.metric("Bugün toplam riske atılan", f"{tot:,.0f} TL", f"bütçenin %{tot / budget * 100:.1f}'i", delta_color="off")
         for c in res:
@@ -330,11 +351,11 @@ with tab_km:
                     st.write("Bugün bu profile uyan kombinasyon yok.")
                     continue
                 tag = "🟢 DEĞER" if c["etiket"] == "DEĞER" else "🟠 RİSK PAYI"
-                sh = c["legs"][["mac", "bahis", "secim", "oran", "blend_p", "tur", "kickoff"]].copy()
+                sh = c["legs"][["mac", "bahis", "secim", "oran", "blend_p", "kaynak", "tur", "kickoff"]].copy()
                 sh["blend_p"] *= 100
                 sh["kickoff"] = (pd.to_datetime(sh["kickoff"], errors="coerce") + pd.Timedelta(hours=3)).dt.strftime("%d.%m %H:%M")
                 st.dataframe(sh, hide_index=True, width="stretch", column_config={
-                    "mac": "Maç", "bahis": "Bahis türü", "secim": "Seçim", "kickoff": "Başlama (TR)", "tur": "Market sınıfı",
+                    "mac": "Maç", "bahis": "Bahis türü", "secim": "Seçim", "kickoff": "Başlama (TR)", "tur": "Market sınıfı", "kaynak": "Olasılık kaynağı",
                     "oran": st.column_config.NumberColumn("Oran", format="%.2f"),
                     "blend_p": st.column_config.NumberColumn("Olasılık", format="%.0f%%")})
                 a1, a2, a3 = st.columns(3)
