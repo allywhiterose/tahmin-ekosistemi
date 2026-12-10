@@ -148,8 +148,8 @@ snap = None
 with tab_fx:
     pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac, prob)
     if pred.empty:
-        st.info("Yaklaşan maç bulunamadı. `python -m tahmin update` ile fixtures'ı güncelle.")
-    else:
+        st.caption("Bu günlerde lig fikstürü yok; iddaa'daki UEFA maçları gösteriliyor.")
+    if True:
         # ---- iddaa canlı oranları (resmî olmayan kaynak; her zaman durumu gösterilir)
         c_a, c_b = st.columns([3, 1])
         if c_b.button("iddaa'yı yenile"):
@@ -163,12 +163,14 @@ with tab_fx:
             (c_a.success if age <= 5 else c_a.warning)(msg + ("" if age <= 5 else " — ESKİ olabilir"))
             if snap.n_rejected:
                 c_a.caption(f"{snap.n_rejected} maç doğrulamayı geçemediği için gösterilmedi.")
-            pred = iddaa.attach_iddaa(pred, snap, min_edge, kelly_frac)
+            if not pred.empty:
+                pred = iddaa.attach_iddaa(pred, snap, min_edge, kelly_frac)
             try:  # UEFA kupaları: Elo+piyasa modeli (iç lig modelinin kapsamadığı maçlar)
                 up = elo.uefa_predictions(snap, elo.current_ratings(), elo.EloParams.load(),
                                           min_edge + 0.02, kelly_frac)
                 if not up.empty:
-                    pred = pd.concat([pred, up], ignore_index=True).sort_values("date").reset_index(drop=True)
+                    pred = (pd.concat([pred, up], ignore_index=True) if not pred.empty else up
+                            ).sort_values("date").reset_index(drop=True)
                     c_a.caption(f"{len(up)} UEFA kupası maçı Elo+piyasa modeliyle eklendi "
                                 "(bu model geçmişte test edilemedi, edge eşiği +2 puan yüksek).")
             except Exception as exc:
@@ -176,7 +178,9 @@ with tab_fx:
         else:
             c_a.error(f"iddaa oranı ALINAMADI ({snap.error}). Aşağıdaki oranlar iddaa DEĞİL, "
                       "football-data kaynaklı (yurt dışı bahisçi) oranlardır.")
-        if "iddaa_home" in pred.columns:
+        if pred.empty:
+            st.info("Yaklaşan maç bulunamadı (ne lig fikstürü ne iddaa'da UEFA maçı).")
+        if not pred.empty and "iddaa_home" in pred.columns:
             with st.expander("iddaa eşleşme kontrolü (yanlış eşleşme var mı?)"):
                 chk = pred[pred["iddaa_home"].notna()][["date", "home", "away", "iddaa_home", "iddaa_away",
                                                          "match_score"]].copy()
@@ -184,57 +188,58 @@ with tab_fx:
                 st.caption(f"{len(chk)}/{len(pred)} maç eşleşti. Soldaki adlar bizim veri, "
                            "sağdakiler iddaa'daki adlar; aynı maç değilse bana söyle.")
                 st.dataframe(chk, hide_index=True, width='stretch')
-        pred_iddaa = pred if snap.ok else None
-        has_iddaa = "iddaa_h" in pred.columns and pred["iddaa_h"].notna().any()
-        only_value = st.checkbox("Sadece value bet'ler", value=False)
-        vcol = "iddaa_value" if has_iddaa else "value"
-        view = pred[pred.get(vcol, False) == True] if only_value else pred  # noqa: E712
-        if has_iddaa:
-            view = view[view["iddaa_h"].notna()] if only_value else view
-        st.caption(f"{len(view)} maç · value = model olasılığı × oran − 1 ≥ {min_edge:.1%}"
-                   + (" · 'İddaa' sütunları canlı iddaa oranıdır; eşleşmeyen maçta boştur" if has_iddaa else ""))
-        out = view.copy()
-        if "s_h" in out.columns:  # Stack kullanılan satırlarda gösterilen olasılık = Stack olasılığı
-            mk = out["model_kullanilan"] == "Stack"
-            for a_, b_ in (("p_h", "s_h"), ("p_d", "s_d"), ("p_a", "s_a")):
-                out.loc[mk, a_] = out.loc[mk, b_]
-        out["date"] = out["date"].dt.strftime("%d.%m %a")
-        if "kelly" in out:
-            out["stake"] = (out["kelly"] * bankroll).round(0)
-        if has_iddaa:
-            out["stake"] = (out["iddaa_kelly"] * bankroll).round(0)
-        cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a",
-                            "p_over25", "p_btts", "iddaa_h", "iddaa_d", "iddaa_a", "iddaa_pick",
-                            "iddaa_odds", "iddaa_edge", "pick", "pick_odds", "edge", "stake",
-                            "model_kullanilan", "bilinen_takim"]
-                if c in out.columns]
-        pct = {c: st.column_config.NumberColumn(format="%.1f%%") for c in
-               ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge", "iddaa_edge"] if c in cols}
-        for c in pct:
-            out[c] = out[c] * 100
-        st.dataframe(out[cols], width='stretch', hide_index=True, column_config={
-            **pct,
-            "p_h": st.column_config.NumberColumn("Model 1", format="%.1f%%"),
-            "p_d": st.column_config.NumberColumn("Model X", format="%.1f%%"),
-            "p_a": st.column_config.NumberColumn("Model 2", format="%.1f%%"),
-            "m_h": st.column_config.NumberColumn("Piyasa 1", format="%.1f%%"),
-            "m_d": st.column_config.NumberColumn("Piyasa X", format="%.1f%%"),
-            "m_a": st.column_config.NumberColumn("Piyasa 2", format="%.1f%%"),
-            "p_over25": st.column_config.NumberColumn("2.5 Üst", format="%.1f%%"),
-            "p_btts": st.column_config.NumberColumn("KG Var", format="%.1f%%"),
-            "edge": st.column_config.NumberColumn("Edge (yurt dışı oran)", format="%.1f%%"),
-            "iddaa_h": st.column_config.NumberColumn("İddaa 1", format="%.2f"),
-            "iddaa_d": st.column_config.NumberColumn("İddaa X", format="%.2f"),
-            "iddaa_a": st.column_config.NumberColumn("İddaa 2", format="%.2f"),
-            "iddaa_pick": st.column_config.TextColumn("İddaa seçim"),
-            "iddaa_odds": st.column_config.NumberColumn("İddaa oran", format="%.2f"),
-            "iddaa_edge": st.column_config.NumberColumn("İddaa Edge", format="%.1f%%"),
-            "pick_odds": st.column_config.NumberColumn("Oran", format="%.2f"),
-            "stake": st.column_config.NumberColumn("Önerilen stake"),
-            "bilinen_takim": st.column_config.CheckboxColumn("Takımlar tanıdık"),
-        })
-        st.warning("Büyük 'edge' çoğu zaman modelin hatasıdır (sakatlık, kadro, motivasyon modelde yok). "
-                   "Backtest sekmesinde CLV pozitif çıkmadıkça bu listeye güvenme.")
+        pred_iddaa = pred if (snap.ok and not pred.empty) else None
+        if not pred.empty:
+            has_iddaa = "iddaa_h" in pred.columns and pred["iddaa_h"].notna().any()
+            only_value = st.checkbox("Sadece value bet'ler", value=False)
+            vcol = "iddaa_value" if has_iddaa else "value"
+            view = pred[pred.get(vcol, False) == True] if only_value else pred  # noqa: E712
+            if has_iddaa:
+                view = view[view["iddaa_h"].notna()] if only_value else view
+            st.caption(f"{len(view)} maç · value = model olasılığı × oran − 1 ≥ {min_edge:.1%}"
+                       + (" · 'İddaa' sütunları canlı iddaa oranıdır; eşleşmeyen maçta boştur" if has_iddaa else ""))
+            out = view.copy()
+            if "s_h" in out.columns:  # Stack kullanılan satırlarda gösterilen olasılık = Stack olasılığı
+                mk = out["model_kullanilan"] == "Stack"
+                for a_, b_ in (("p_h", "s_h"), ("p_d", "s_d"), ("p_a", "s_a")):
+                    out.loc[mk, a_] = out.loc[mk, b_]
+            out["date"] = out["date"].dt.strftime("%d.%m %a")
+            if "kelly" in out:
+                out["stake"] = (out["kelly"] * bankroll).round(0)
+            if has_iddaa:
+                out["stake"] = (out["iddaa_kelly"] * bankroll).round(0)
+            cols = [c for c in ["date", "league", "home", "away", "p_h", "p_d", "p_a", "m_h", "m_d", "m_a",
+                                "p_over25", "p_btts", "iddaa_h", "iddaa_d", "iddaa_a", "iddaa_pick",
+                                "iddaa_odds", "iddaa_edge", "pick", "pick_odds", "edge", "stake",
+                                "model_kullanilan", "bilinen_takim"]
+                    if c in out.columns]
+            pct = {c: st.column_config.NumberColumn(format="%.1f%%") for c in
+                   ["p_h", "p_d", "p_a", "m_h", "m_d", "m_a", "p_over25", "p_btts", "edge", "iddaa_edge"] if c in cols}
+            for c in pct:
+                out[c] = out[c] * 100
+            st.dataframe(out[cols], width='stretch', hide_index=True, column_config={
+                **pct,
+                "p_h": st.column_config.NumberColumn("Model 1", format="%.1f%%"),
+                "p_d": st.column_config.NumberColumn("Model X", format="%.1f%%"),
+                "p_a": st.column_config.NumberColumn("Model 2", format="%.1f%%"),
+                "m_h": st.column_config.NumberColumn("Piyasa 1", format="%.1f%%"),
+                "m_d": st.column_config.NumberColumn("Piyasa X", format="%.1f%%"),
+                "m_a": st.column_config.NumberColumn("Piyasa 2", format="%.1f%%"),
+                "p_over25": st.column_config.NumberColumn("2.5 Üst", format="%.1f%%"),
+                "p_btts": st.column_config.NumberColumn("KG Var", format="%.1f%%"),
+                "edge": st.column_config.NumberColumn("Edge (yurt dışı oran)", format="%.1f%%"),
+                "iddaa_h": st.column_config.NumberColumn("İddaa 1", format="%.2f"),
+                "iddaa_d": st.column_config.NumberColumn("İddaa X", format="%.2f"),
+                "iddaa_a": st.column_config.NumberColumn("İddaa 2", format="%.2f"),
+                "iddaa_pick": st.column_config.TextColumn("İddaa seçim"),
+                "iddaa_odds": st.column_config.NumberColumn("İddaa oran", format="%.2f"),
+                "iddaa_edge": st.column_config.NumberColumn("İddaa Edge", format="%.1f%%"),
+                "pick_odds": st.column_config.NumberColumn("Oran", format="%.2f"),
+                "stake": st.column_config.NumberColumn("Önerilen stake"),
+                "bilinen_takim": st.column_config.CheckboxColumn("Takımlar tanıdık"),
+            })
+            st.warning("Büyük 'edge' çoğu zaman modelin hatasıdır (sakatlık, kadro, motivasyon modelde yok). "
+                       "Backtest sekmesinde CLV pozitif çıkmadıkça bu listeye güvenme.")
 
 # ------------------------------------------------------------------ backtest
 with tab_bt:

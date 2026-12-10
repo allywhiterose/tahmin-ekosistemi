@@ -43,7 +43,7 @@ def candidate_legs(pred: pd.DataFrame, min_edge: float = 0.03, max_edge: float =
     if pred.empty or "iddaa_edge" not in pred.columns:
         return pd.DataFrame()
     d = pred[pred["iddaa_edge"].notna()].copy()
-    floor = d["league"].map(lambda lg: min_edge if tested(lg) else max(min_edge, UNTESTED_1X2_EDGE))
+    floor = d["league"].astype(object).map(lambda lg: min_edge if tested(lg) else max(min_edge, UNTESTED_1X2_EDGE)).astype(float)
     d = d[(d["iddaa_edge"] >= floor) & (d["iddaa_edge"] <= max_edge)]
     if "bilinen_takim" in d.columns:
         d = d[d["bilinen_takim"] == True]  # noqa: E712
@@ -100,7 +100,7 @@ def side_candidates(scan: pd.DataFrame, min_edge: float = CORE_SIDE_EDGE, max_ed
         return pd.DataFrame()
     d = scan[(scan["guven"] == "orta") & (scan["mkey"] != "1_1") & scan["blend_p"].notna()].copy()
     lg = d["league"] if "league" in d.columns else pd.Series("", index=d.index)
-    floor = lg.map(lambda x: min_edge if tested(x) else max(min_edge, UNTESTED_SIDE_EDGE))
+    floor = lg.astype(object).map(lambda x: min_edge if tested(x) else max(min_edge, UNTESTED_SIDE_EDGE)).astype(float)
     d = d[(d["blend_edge"] >= floor) & (d["blend_edge"] <= max_edge) & (d["blend_p"] >= min_prob)]
     d = d[(d["oran"] >= 1.10) & (d["oran"] <= 6.0)]
     return d.sort_values("blend_edge", ascending=False).reset_index(drop=True)
