@@ -19,6 +19,9 @@ import numpy as np
 import pandas as pd
 
 LEG_MAX_EDGE = 0.12
+# Yalnızca basit, likit marketler: MS, çifte şans, alt/üst, karşılıklı gol. Bileşik marketler (ör. "alt/üst ve
+# KG") bağımsız Poisson varsayımına çok duyarlı; model hatası orada büyür, bu yüzden kupona girmez.
+SIMPLE_MKEYS = ("1_1", "2_92", "2_101", "2_89")
 POOL_SIZE = 30          # kombinasyon aramasına giren en iyi bacak sayısı
 DAILY_CAP = 0.05        # günlük toplam stake üst sınırı (bütçe oranı)
 DEGER_MIN = 0.03        # EV bunun altındaysa "değer" sayılmaz (tahmin gürültüsü)
@@ -54,7 +57,8 @@ def leg_pool(scan: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFram
     """Tüm marketlerden oynanabilir bacak havuzu (maç başına tüm seçenekler, sonra maç başına tekilleşir)."""
     if scan is None or scan.empty or "blend_p" not in scan.columns:
         return pd.DataFrame()
-    d = scan[(scan["guven"] == "orta") & scan["blend_p"].notna() & scan["fair_p"].notna()].copy()
+    d = scan[(scan["guven"] == "orta") & scan["blend_p"].notna() & scan["fair_p"].notna()
+             & scan["mkey"].isin(SIMPLE_MKEYS)].copy()
     d = d[(d["oran"] >= 1.10) & (d["oran"] <= 8.0) & (d["blend_edge"] <= LEG_MAX_EDGE)]
     now = now if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
     if "kickoff" in d.columns:

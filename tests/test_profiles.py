@@ -29,6 +29,7 @@ def _scan():
     # başlamış maç ve yarı marketi: havuza girmemeli
     add("Eski - Maç", "1_1", "Maç Sonucu", "1", 2.0, 0.6, ko="2026-12-10 09:00")
     add("Yarı - Maç", "2_60", "1.Yarı Alt/Üst", "Üst", 2.0, 0.6, guven="düşük", sov=1.5)
+    add("Bileşik - Maç", "2_700", "Alt/Üst ve KG", "Üst ve Yok", 3.0, 0.45, sov=2.5)
     df = pd.DataFrame(rows)
     inv = 1 / df["oran"]
     tgt = df["mkey"].isin(["2_92"]).map({True: 2.0, False: 1.0})
@@ -44,6 +45,8 @@ def test_pool_excludes_started_and_half_markets():
     pool = profiles.leg_pool(_scan(), NOW)
     assert "Eski - Maç" not in set(pool["mac"])
     assert "Yarı - Maç" not in set(pool["mac"])
+    assert "Bileşik - Maç" not in set(pool["mac"])
+    assert set(pool["mkey"]) <= set(profiles.SIMPLE_MKEYS)
     assert (pool["blend_edge"] <= profiles.LEG_MAX_EDGE).all()
 
 
