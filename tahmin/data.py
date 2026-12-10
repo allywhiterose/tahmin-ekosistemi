@@ -30,7 +30,8 @@ _ODDS_MAP = {
 
 # ek maç istatistikleri (football-data kolonları)
 STAT_MAP = {"h_shots": "HS", "a_shots": "AS", "h_sot": "HST", "a_sot": "AST",
-            "h_corn": "HC", "a_corn": "AC"}
+            "h_corn": "HC", "a_corn": "AC", "h_foul": "HF", "a_foul": "AF",
+            "h_yel": "HY", "a_yel": "AY", "h_red": "HR", "a_red": "AR"}
 
 MATCH_COLS = (
     ["league", "season", "date", "home", "away", "hg", "ag", "res"]

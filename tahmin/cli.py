@@ -263,6 +263,14 @@ def cmd_gunluk(a):
     print("[gunluk] " + paper.format_report(paper.report(led)).replace("\n", "\n[gunluk] "))
 
 
+def cmd_kornerkart(a):
+    """Korner/kart verisi kapsamı, takım modeli testi ve iddaa'daki korner/kart marketleri."""
+    from . import iddaa, kornerkart
+    snap = iddaa.get_snapshot(force=True)
+    print(f"[kk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
+    kornerkart.run(data.load_matches(a.db), snap if snap.ok else None, log=lambda x: print(f"[kk] {x}"))
+
+
 def cmd_elo(a):
     """ClubElo kalibrasyonu (iç ligde) + bugünkü UEFA maçları için tanı çıktısı."""
     from . import elo, iddaa
@@ -354,6 +362,8 @@ def main(argv=None):
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_gunluk)
 
+    p = sub.add_parser("kornerkart", parents=[common], help="Korner/kart veri analizi")
+    p.set_defaults(fn=cmd_kornerkart)
     p = sub.add_parser("elo", parents=[common], help="ClubElo kalibrasyonu + UEFA tanısı")
     p.add_argument("--min-edge", type=float, default=0.03)
     p.set_defaults(fn=cmd_elo)
