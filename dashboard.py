@@ -12,6 +12,7 @@ import streamlit as st
 
 from tahmin import backtest as bt_mod
 from tahmin import coupon, data, elo, iddaa, markets as mk_mod, paper, predict
+from tahmin import profile_ledger, profiles
 from tahmin.config import DATA_DIR, DEFAULT_DB, LEAGUES
 from tahmin.predict import fit_league_models
 from tahmin.refresh import refresh
@@ -138,9 +139,10 @@ def compute_scan():
         return pd.DataFrame()
 
 
-tab_fx, tab_kp, tab_mk, tab_kr, tab_bt, tab_rt = st.tabs(["Yaklaşan maçlar", "Kupon", "Tüm bahisler", "Karne", "Backtest", "Takım güçleri"])
+tab_km, tab_fx, tab_kp, tab_mk, tab_kr, tab_bt, tab_rt = st.tabs(["Kupon Merkezi", "Yaklaşan maçlar", "Kupon (değer)", "Tüm bahisler", "Karne", "Backtest", "Takım güçleri"])
 pred_iddaa = None
 snap = None
+
 
 # ----------------------------------------------------------- yaklaşan maçlar
 with tab_fx:
@@ -298,7 +300,69 @@ with tab_rt:
         else:
             st.dataframe(r.round(3), hide_index=True, width='stretch')
             st.bar_chart(r.set_index("takim")["genel"])
-            st.caption("hucum: atılan gol gücü · savunma: yüksek = az gol yer · genel = toplam.")# ----------------------------------------------------------------- kupon
+            st.caption("hucum: atılan gol gücü · savunma: yüksek = az gol yer · genel = toplam.")
+
+
+@st.cache_data(ttl=600, show_spinner=False)
+def load_profile_ledger():
+    return profile_ledger.load()
+
+
+# ---------------------------------------------------------------- kupon merkezi (risk profilleri)
+with tab_km:
+    st.caption("Her risk seviyesi için bugünün en iyi mevcut kuponu. Olasılık = model %50 + marjsız piyasa %50 "
+               "(piyasadan en fazla 5 puan sapma). **DEĞER**: bizim olasılığımızla beklenen değer > %3. "
+               "**RİSK PAYI**: oynanabilir ama uzun vadede kaybettirmesi beklenir. Kâr garantisi yoktur.")
+    budget = st.number_input("Bütçen (TL)", 50.0, 10_000_000.0, 1000.0, 50.0,
+                             help="Stake'ler bütçenin küçük bir yüzdesidir; tüm profillerin toplamı en fazla %5.")
+    if pred_iddaa is None or snap is None or snap.markets.empty:
+        st.info("Canlı iddaa verisi yok; kupon kurulamıyor.")
+    else:
+        res = profiles.build_all(compute_scan(), budget)
+        tot = sum(c.get("stake", 0) for c in res)
+        st.metric("Bugün toplam riske atılan", f"{tot:,.0f} TL", f"bütçenin %{tot / budget * 100:.1f}'i", delta_color="off")
+        for c in res:
+            pr = c["profil"]
+            with st.container(border=True):
+                st.markdown(f"**{pr.ad}** · {pr.aciklama}")
+                if not c["n"]:
+                    st.write("Bugün bu profile uyan kombinasyon yok.")
+                    continue
+                tag = "🟢 DEĞER" if c["etiket"] == "DEĞER" else "🟠 RİSK PAYI"
+                sh = c["legs"][["mac", "bahis", "secim", "oran", "blend_p", "kickoff"]].copy()
+                sh["blend_p"] *= 100
+                sh["kickoff"] = (pd.to_datetime(sh["kickoff"], errors="coerce") + pd.Timedelta(hours=3)).dt.strftime("%d.%m %H:%M")
+                st.dataframe(sh, hide_index=True, width="stretch", column_config={
+                    "mac": "Maç", "bahis": "Bahis türü", "secim": "Seçim", "kickoff": "Başlama (TR)",
+                    "oran": st.column_config.NumberColumn("Oran", format="%.2f"),
+                    "blend_p": st.column_config.NumberColumn("Olasılık", format="%.0f%%")})
+                a1, a2, a3 = st.columns(3)
+                a1.metric("Toplam oran", f"{c['odds']:.2f}")
+                a2.metric("Tutma olasılığı", f"%{c['p'] * 100:.1f}")
+                a3.metric("Etiket", tag)
+                b1, b2, b3 = st.columns(3)
+                b1.metric("Stake", f"{c['stake']:,.0f} TL")
+                b2.metric("Tutarsa", f"{c['kazanc']:,.0f} TL")
+                b3.metric("Beklenen sonuç", f"{c['beklenen']:+,.1f} TL",
+                          help=f"Piyasa haklıysa: {c['beklenen_piyasa']:+,.1f} TL (EV %{c['ev_piyasa'] * 100:+.1f})")
+    st.divider()
+    st.subheader("Profil karnesi (kağıt üzerinde, gerçek sonuçlarla)")
+    st.caption("Her gün her profilin kuponu maçlar başlamadan bir kez kaydedilir ve sonradan değiştirilmez. "
+               "Hangi profilin gerçekten işe yaradığını bu tablo gösterir; 50+ kupon olmadan karar verme.")
+    try:
+        rep = profile_ledger.report(load_profile_ledger())
+        rep = rep.assign(tutma=rep["tutma"] * 100, beklenen_tutma=rep["beklenen_tutma"] * 100,
+                         roi=rep["roi"] * 100, beklenen_roi_piyasa=rep["beklenen_roi_piyasa"] * 100)
+        st.dataframe(rep, hide_index=True, width="stretch", column_config={
+            "profil": "Profil", "kupon": "Kupon", "sonuclanan": "Sonuçlanan", "tutan": "Tutan",
+            "tutma": st.column_config.NumberColumn("Tutma", format="%.0f%%"),
+            "beklenen_tutma": st.column_config.NumberColumn("Beklenen tutma", format="%.0f%%"),
+            "roi": st.column_config.NumberColumn("ROI", format="%+.1f%%"),
+            "beklenen_roi_piyasa": st.column_config.NumberColumn("Piyasa beklentisi", format="%+.1f%%")})
+    except Exception as exc:
+        st.caption(f"Profil defteri okunamadı: {type(exc).__name__}")
+
+# ----------------------------------------------------------------- kupon (değer)
 with tab_kp:
     if pred_iddaa is None or "iddaa_edge" not in pred_iddaa.columns:
         st.info("Kupon için canlı iddaa oranı gerekiyor; şu an alınamadı.")

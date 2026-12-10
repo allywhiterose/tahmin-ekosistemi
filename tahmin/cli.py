@@ -192,6 +192,26 @@ def _with_uefa(pred, snap, min_edge, db=None):
         return pred
 
 
+def _profiles_step(scan, matches):
+    """Risk profili kuponları: kur, (günde bir kez) kağıt deftere yaz, sonuçlandır, karne yaz."""
+    from datetime import datetime, timedelta, timezone
+    from . import profile_ledger as pl, profiles
+    try:
+        res = profiles.build_all(scan, budget=1000.0)
+        print("[gunluk] RİSK PROFİLLERİ (1000 TL örnek bütçe)")
+        print("[gunluk] " + profiles.format_all(res, 1000.0).replace("\n", "\n[gunluk] "))
+        led = pl.load()
+        led, done = pl.settle(led, matches)
+        day = (datetime.now(timezone.utc) + timedelta(hours=3)).strftime("%Y-%m-%d")
+        led, n = pl.record(led, res, day)
+        if n or done:
+            pl.save(led)
+        print(f"[gunluk] profil defteri: {n} yeni kupon, {done} bacak sonuçlandı, toplam {len(led)} bacak")
+        print("[gunluk] " + pl.format_report(pl.report(led)).replace("\n", "\n[gunluk] "))
+    except Exception as exc:
+        print(f"[gunluk] profil adımı atlandı: {type(exc).__name__}: {exc}")
+
+
 def cmd_gunluk(a):
     """Günlük döngü: sonuçlandır -> tahminleri kaydet -> kupon kur -> kaydet -> karne yaz."""
     from datetime import datetime, timedelta, timezone
@@ -224,6 +244,7 @@ def cmd_gunluk(a):
                       + (f", oran {mc['odds']:.2f}, EV {mc['ev']*100:+.1f}%" if mc["n"] else ""))
                 for r in mc["legs"].itertuples():
                     print(f"[gunluk]   {r.mac} | {r.market} | {r.secim} @{r.oran:.2f} | p %{r.p*100:.0f} | edge {r.edge:+.3f}")
+                _profiles_step(scan, matches)
             else:
                 print("[gunluk] tüm marketler: fiyatlanacak eşleşen maç yok")
         except Exception as exc:

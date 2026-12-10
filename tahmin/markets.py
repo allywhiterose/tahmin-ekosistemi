@@ -216,6 +216,8 @@ def scan(pred: pd.DataFrame, snap, models: dict, min_p: float = 0.0) -> pd.DataF
         t.insert(0, "mac", f"{r.home} - {r.away}")
         t.insert(1, "tarih", r.date)
         t.insert(2, "league", r.league)
+        t.insert(3, "kickoff", getattr(r, "iddaa_start_utc", pd.NaT))
+        t["home"], t["away"] = r.home, r.away
         parts.append(t)
     if not parts:
         return pd.DataFrame()
