@@ -311,7 +311,8 @@ def load_profile_ledger():
 # ---------------------------------------------------------------- kupon merkezi (risk profilleri)
 with tab_km:
     st.caption("Her risk seviyesi için bugünün en iyi mevcut kuponu. Olasılık = model %50 + marjsız piyasa %50 "
-               "(piyasadan en fazla 5 puan sapma). **DEĞER**: bizim olasılığımızla beklenen değer > %3. "
+               "(piyasadan sapma payı: basit marketlerde 5, diğer tam maç marketlerinde 3, yarı marketlerinde 2 puan). "
+               "iddaa'daki tüm fiyatlanabilen bahis türleri taranır; korner/kart skordan türetilemediği için yok. **DEĞER**: bizim olasılığımızla beklenen değer > %3. "
                "**RİSK PAYI**: oynanabilir ama uzun vadede kaybettirmesi beklenir. Kâr garantisi yoktur.")
     budget = st.number_input("Bütçen (TL)", 50.0, 10_000_000.0, 1000.0, 50.0,
                              help="Stake'ler bütçenin küçük bir yüzdesidir; tüm profillerin toplamı en fazla %5.")
@@ -329,11 +330,11 @@ with tab_km:
                     st.write("Bugün bu profile uyan kombinasyon yok.")
                     continue
                 tag = "🟢 DEĞER" if c["etiket"] == "DEĞER" else "🟠 RİSK PAYI"
-                sh = c["legs"][["mac", "bahis", "secim", "oran", "blend_p", "kickoff"]].copy()
+                sh = c["legs"][["mac", "bahis", "secim", "oran", "blend_p", "tur", "kickoff"]].copy()
                 sh["blend_p"] *= 100
                 sh["kickoff"] = (pd.to_datetime(sh["kickoff"], errors="coerce") + pd.Timedelta(hours=3)).dt.strftime("%d.%m %H:%M")
                 st.dataframe(sh, hide_index=True, width="stretch", column_config={
-                    "mac": "Maç", "bahis": "Bahis türü", "secim": "Seçim", "kickoff": "Başlama (TR)",
+                    "mac": "Maç", "bahis": "Bahis türü", "secim": "Seçim", "kickoff": "Başlama (TR)", "tur": "Market sınıfı",
                     "oran": st.column_config.NumberColumn("Oran", format="%.2f"),
                     "blend_p": st.column_config.NumberColumn("Olasılık", format="%.0f%%")})
                 a1, a2, a3 = st.columns(3)

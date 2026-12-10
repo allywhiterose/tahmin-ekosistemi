@@ -29,7 +29,9 @@ def _scan():
     # başlamış maç ve yarı marketi: havuza girmemeli
     add("Eski - Maç", "1_1", "Maç Sonucu", "1", 2.0, 0.6, ko="2026-12-10 09:00")
     add("Yarı - Maç", "2_60", "1.Yarı Alt/Üst", "Üst", 2.0, 0.6, guven="düşük", sov=1.5)
+    add("Yarı - Maç", "2_60", "1.Yarı Alt/Üst", "Alt", 1.75, 0.4, guven="düşük", sov=1.5)
     add("Bileşik - Maç", "2_700", "Alt/Üst ve KG", "Üst ve Yok", 3.0, 0.45, sov=2.5)
+    add("Bileşik - Maç", "2_700", "Alt/Üst ve KG", "Diğer", 1.45, 0.55, sov=2.5)
     df = pd.DataFrame(rows)
     inv = 1 / df["oran"]
     tgt = df["mkey"].isin(["2_92"]).map({True: 2.0, False: 1.0})
@@ -44,9 +46,13 @@ def _scan():
 def test_pool_excludes_started_and_half_markets():
     pool = profiles.leg_pool(_scan(), NOW)
     assert "Eski - Maç" not in set(pool["mac"])
-    assert "Yarı - Maç" not in set(pool["mac"])
-    assert "Bileşik - Maç" not in set(pool["mac"])
-    assert set(pool["mkey"]) <= set(profiles.SIMPLE_MKEYS)
+    # bileşik ve yarı marketleri artık havuzda, ama daha dar sapma payıyla
+    b = pool[pool["mac"] == "Bileşik - Maç"].iloc[0]
+    assert b["tur"] == "tam maç (özel)" and abs(b["blend_p"] - b["fair_p"]) <= 0.03 + 1e-9
+    y = pool[pool["mac"] == "Yarı - Maç"].iloc[0]
+    assert y["tur"] == "yarı" and abs(y["blend_p"] - y["fair_p"]) <= 0.02 + 1e-9
+    s = pool[pool["tur"] == "basit"]
+    assert ((s["blend_p"] - s["fair_p"]).abs() <= 0.05 + 1e-9).all()
     assert (pool["blend_edge"] <= profiles.LEG_MAX_EDGE).all()
 
 

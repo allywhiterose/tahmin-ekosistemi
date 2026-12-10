@@ -19,9 +19,13 @@ import numpy as np
 import pandas as pd
 
 LEG_MAX_EDGE = 0.12
-# Yalnızca basit, likit marketler: MS, çifte şans, alt/üst, karşılıklı gol. Bileşik marketler (ör. "alt/üst ve
-# KG") bağımsız Poisson varsayımına çok duyarlı; model hatası orada büyür, bu yüzden kupona girmez.
+# iddaa'daki TÜM fiyatlanabilen marketler havuza girer, ama güven sınıfına göre piyasadan sapma payı daralır:
+#   basit (MS, çifte şans, alt/üst, KG)          : en fazla 5 puan  (en çok veri, model en güvenilir)
+#   diğer tam maç (handikap, gol aralığı, bileşik) : en fazla 3 puan  (bağımsız Poisson varsayımına duyarlı)
+#   yarı marketleri (1. yarı, İY/MS, iki yarı)     : en fazla 2 puan  (yarı dağılımı yaklaşık)
+# Korner/kart gibi skordan türetilemeyen marketler fiyatlanamaz, havuza giremez.
 SIMPLE_MKEYS = ("1_1", "2_92", "2_101", "2_89")
+GAP = {"basit": 0.05, "tam maç (özel)": 0.03, "yarı": 0.02}
 POOL_SIZE = 30          # kombinasyon aramasına giren en iyi bacak sayısı
 DAILY_CAP = 0.05        # günlük toplam stake üst sınırı (bütçe oranı)
 DEGER_MIN = 0.03        # EV bunun altındaysa "değer" sayılmaz (tahmin gürültüsü)
@@ -57,8 +61,13 @@ def leg_pool(scan: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFram
     """Tüm marketlerden oynanabilir bacak havuzu (maç başına tüm seçenekler, sonra maç başına tekilleşir)."""
     if scan is None or scan.empty or "blend_p" not in scan.columns:
         return pd.DataFrame()
-    d = scan[(scan["guven"] == "orta") & scan["blend_p"].notna() & scan["fair_p"].notna()
-             & scan["mkey"].isin(SIMPLE_MKEYS)].copy()
+    d = scan[scan["model_p"].notna() & scan["fair_p"].notna()].copy()
+    d["tur"] = np.where(d["mkey"].isin(SIMPLE_MKEYS), "basit",
+                        np.where(d["guven"] == "orta", "tam maç (özel)", "yarı"))
+    gap = d["tur"].map(GAP)
+    raw = 0.5 * d["model_p"] + 0.5 * d["fair_p"]
+    d["blend_p"] = np.clip(raw, d["fair_p"] - gap, d["fair_p"] + gap)
+    d["blend_edge"] = d["blend_p"] * d["oran"] - 1
     d = d[(d["oran"] >= 1.10) & (d["oran"] <= 8.0) & (d["blend_edge"] <= LEG_MAX_EDGE)]
     now = now if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
     if "kickoff" in d.columns:
@@ -146,5 +155,5 @@ def format_all(res: list[dict], budget: float) -> str:
                      f"EV %{c['ev'] * 100:+.1f} (piyasaya göre %{c['ev_piyasa'] * 100:+.1f}) | "
                      f"stake {c['stake']:.0f} TL -> {c['kazanc']:.0f} TL")
         for r in c["legs"].itertuples():
-            lines.append(f"    {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} | %{r.blend_p * 100:.0f}")
+            lines.append(f"    {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} | %{r.blend_p * 100:.0f} | {r.tur}")
     return "\n".join(lines)
