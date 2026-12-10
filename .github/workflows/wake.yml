@@ -1,0 +1,23 @@
+# Render ücretsiz servisi uykuya geçer; ilk istek onu uyandırır ve açılış döngüsü
+# (veri -> Elo -> günlük kupon/defter -> korner/kart analizi) kendiliğinden çalışır.
+name: uyandir
+on:
+  schedule:
+    - cron: "17 6 * * *"    # 09:17 TR — sabah bülteni
+    - cron: "47 12 * * *"   # 15:47 TR — öğleden sonra maçları öncesi
+    - cron: "37 16 * * *"   # 19:37 TR — akşam maçları öncesi (oranlar en güncel)
+  workflow_dispatch: {}
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Servisi uyandır
+        run: |
+          for i in 1 2 3 4 5 6; do
+            code=$(curl -s -o /dev/null -w "%{http_code}" --max-time 90 https://tahmin-ekosistemi.onrender.com/ || true)
+            echo "deneme $i: HTTP $code"
+            [ "$code" = "200" ] && exit 0
+            sleep 30
+          done
+          echo "servis 200 dönmedi"; exit 1
