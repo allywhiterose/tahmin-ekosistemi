@@ -10,7 +10,9 @@ Kapsam: football-data fixtures.csv (iç ligler + ek ligler). UEFA maçlarında P
   doğrudan  : 1X2, çifte şans (1X2'den toplanır), 2.5 alt/üst  -> Pinnacle'ın kendi fiyatı
   türetilmiş: diğer tüm tam maç / yarı marketleri -> Pinnacle 1X2 + 2.5 alt/üst'e oturtulmuş Poisson skor
               dağılımından (yaklaşık; bu yüzden iddaa'nın marjsız fiyatıyla karıştırılır)
-Pinnacle yoksa piyasa ortalaması (Avg) kullanılır, kaynak "Ortalama" yazılır (daha az keskin).
+Kaynak sırası: Pinnacle (PS) -> Betfair borsası (BFE; 2025'ten beri football-data'nın fikstür dosyasında
+Pinnacle yok, borsa var) -> piyasa ortalaması (Avg, daha az keskin). Borsa fiyatının toplam marjı %6'yı
+aşıyorsa (likidite zayıf) o kaynak atlanır.
 """
 from __future__ import annotations
 
@@ -20,18 +22,22 @@ import pandas as pd
 from . import market
 
 DIRECT = {"1_1", "2_92"}          # 2_101 yalnızca sov=2.5 için doğrudan
+SHARP_SOURCES = ("Pinnacle", "Betfair borsası")   # keskin sayılan kaynaklar
+MAX_EXCHANGE_OVERROUND = 1.06
 
 
 def fair_from_row(r) -> dict | None:
     """pred satırından marjsız keskin olasılıklar. Döner: {src, h, d, a, over25|None} veya None."""
-    for src, pre in (("Pinnacle", "ps"), ("Ortalama", "avg")):
+    for src, pre in (("Pinnacle", "ps"), ("Betfair borsası", "bfe"), ("Ortalama", "avg")):
         o = np.array([r.get(f"{pre}_h"), r.get(f"{pre}_d"), r.get(f"{pre}_a")], dtype=float)
         if np.isnan(o).any() or (o <= 1.0).any():
+            continue
+        if pre == "bfe" and (1 / o).sum() > MAX_EXCHANGE_OVERROUND:
             continue
         h, d, a = market.devig(o, "power")
         ou = np.array([r.get(f"{pre}_over"), r.get(f"{pre}_under")], dtype=float)
         over = None
-        if not np.isnan(ou).any() and (ou > 1.0).all():
+        if not np.isnan(ou).any() and (ou > 1.0).all() and not (pre == "bfe" and (1 / ou).sum() > MAX_EXCHANGE_OVERROUND):
             over = float(market.devig(ou, "power")[0])
         return {"src": src, "h": float(h), "d": float(d), "a": float(a), "over25": over}
     return None

@@ -201,7 +201,7 @@ def _profiles_step(scan, matches):
         if not pool.empty:
             print("[gunluk] olasılık kaynakları: " + ", ".join(f"{k} {v}" for k, v in pool["kaynak"].value_counts().items()))
         sv = profiles.sharp_values(scan, 0.02)
-        print(f"[gunluk] PINNACLE'A GÖRE DEĞER: {len(sv)} seçim")
+        print(f"[gunluk] KESKİN PİYASAYA GÖRE DEĞER (Pinnacle/Betfair borsası): {len(sv)} seçim")
         for r in sv.head(10).itertuples():
             print(f"[gunluk]   {r.mac} | {r.bahis} | {r.secim} @{r.oran:.2f} (adil {r.adil_oran:.2f}) | değer {r.blend_edge:+.1%}")
         res = profiles.build_all(scan, budget=1000.0)
@@ -230,6 +230,11 @@ def cmd_gunluk(a):
     pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge)
     snap = iddaa.get_snapshot(force=True)
     print(f"[gunluk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
+    if not pred.empty:
+        from . import sharp
+        srcs = pd.Series([(sharp.fair_from_row(r) or {}).get("src", "yok") for r in pred.to_dict("records")])
+        print(f"[gunluk] fikstür keskin oran kaynağı ({len(pred)} maç): "
+              + ", ".join(f"{k} {v}" for k, v in srcs.value_counts().items()))
     if snap.ok:
         if not pred.empty:
             pred = iddaa.attach_iddaa(pred, snap, a.min_edge)

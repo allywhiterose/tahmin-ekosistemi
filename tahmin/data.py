@@ -33,8 +33,9 @@ STAT_MAP = {"h_shots": "HS", "a_shots": "AS", "h_sot": "HST", "a_sot": "AST",
             "h_corn": "HC", "a_corn": "AC", "h_foul": "HF", "a_foul": "AF",
             "h_yel": "HY", "a_yel": "AY", "h_red": "HR", "a_red": "AR"}
 
-# keskin piyasa (Pinnacle) ve piyasa ortalaması: 1X2 ve 2.5 alt/üst — iddaa'yı kıyaslamak için çapa
+# keskin piyasa (Pinnacle, Betfair borsası) ve piyasa ortalaması: 1X2 ve 2.5 alt/üst — iddaa'yı kıyaslamak için çapa
 SHARP_MAP = {"ps_h": "PSH", "ps_d": "PSD", "ps_a": "PSA", "ps_over": "P>2.5", "ps_under": "P<2.5",
+             "bfe_h": "BFEH", "bfe_d": "BFED", "bfe_a": "BFEA", "bfe_over": "BFE>2.5", "bfe_under": "BFE<2.5",
              "avg_h": "AvgH", "avg_d": "AvgD", "avg_a": "AvgA", "avg_over": "Avg>2.5", "avg_under": "Avg<2.5"}
 
 MATCH_COLS = (

@@ -15,6 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from itertools import combinations
 
+from .sharp import SHARP_SOURCES
+
 import numpy as np
 import pandas as pd
 
@@ -73,12 +75,12 @@ def leg_pool(scan: pd.DataFrame, now: pd.Timestamp | None = None) -> pd.DataFram
     # olasılık kaynağı, güvenilirlik sırasıyla
     model_p = np.clip(0.5 * d["model_p"] + 0.5 * d["fair_p"], d["fair_p"] - gap, d["fair_p"] + gap)
     deriv_p = np.clip(0.5 * d["sharp_p"] + 0.5 * d["fair_p"], d["fair_p"] - gap, d["fair_p"] + gap)
-    pin = (d["sharp_tip"] == "doğrudan") & (d["sharp_src"] == "Pinnacle")
+    pin = (d["sharp_tip"] == "doğrudan") & d["sharp_src"].isin(SHARP_SOURCES)
     avg = (d["sharp_tip"] == "doğrudan") & (d["sharp_src"] == "Ortalama")
     der = d["sharp_tip"] == "türetilmiş"
     d["blend_p"] = np.select([pin, avg, der], [d["sharp_p"],
                              np.clip(d["sharp_p"], d["fair_p"] - 0.05, d["fair_p"] + 0.05), deriv_p], model_p)
-    d["kaynak"] = np.select([pin, avg, der], ["Pinnacle", "piyasa ort.", "Pinnacle-türetilmiş"], "model")
+    d["kaynak"] = np.select([pin, avg, der], [d["sharp_src"].astype(str), "piyasa ort.", "keskin-türetilmiş"], "model")
     # Pinnacle ile iddaa 8 puandan fazla ayrışıyorsa: eski oran ya da yanlış eşleşme -> güvenme
     d = d[~(pin & ((d["sharp_p"] - d["fair_p"]).abs() > STALE_GAP))]
     d["blend_edge"] = d["blend_p"] * d["oran"] - 1
@@ -179,6 +181,6 @@ def sharp_values(scan: pd.DataFrame, min_edge: float = 0.02, now: pd.Timestamp |
     pool = leg_pool(scan, now)
     if pool.empty:
         return pool
-    v = pool[(pool["kaynak"] == "Pinnacle") & (pool["blend_edge"] >= min_edge)].copy()
+    v = pool[pool["kaynak"].isin(SHARP_SOURCES) & (pool["blend_edge"] >= min_edge)].copy()
     v["adil_oran"] = 1 / v["blend_p"]
     return v.sort_values("blend_edge", ascending=False).reset_index(drop=True)

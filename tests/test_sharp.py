@@ -65,3 +65,12 @@ def test_stale_pinnacle_is_dropped():
     sc = _scan(4.50)   # iddaa ev sahibine 4.50: Pinnacle %46 derken iddaa ~%22 -> eski oran / yanlış eşleşme
     pool = profiles.leg_pool(sc, NOW)
     assert "1" not in set(pool["secim"])
+
+
+def test_betfair_exchange_used_when_no_pinnacle_and_thin_market_rejected():
+    row = {**{k: np.nan for k in ROW}, "bfe_h": 2.20, "bfe_d": 3.60, "bfe_a": 3.80, "bfe_over": 2.02, "bfe_under": 2.00,
+           "avg_h": 2.05, "avg_d": 3.40, "avg_a": 3.60}
+    f = sharp.fair_from_row(row)
+    assert f["src"] == "Betfair borsası" and f["over25"] is not None
+    thin = {**row, "bfe_h": 1.90, "bfe_d": 3.00, "bfe_a": 3.20}   # toplam marj ~%17 -> likidite yok
+    assert sharp.fair_from_row(thin)["src"] == "Ortalama"

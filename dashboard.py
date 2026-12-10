@@ -320,14 +320,14 @@ with tab_km:
         st.info("Canlı iddaa verisi yok; kupon kurulamıyor.")
     else:
         scan_all = compute_scan()
-        st.subheader("Pinnacle'a göre değer (en güvenilir sinyal)")
-        st.caption("iddaa oranı, dünyanın en keskin bahisçisi Pinnacle'ın marjsız (adil) oranından YÜKSEK olan seçimler. "
+        st.subheader("Keskin piyasaya göre değer (en güvenilir sinyal)")
+        st.caption("iddaa oranı, keskin piyasanın (Betfair bahis borsası; varsa Pinnacle) marjsız (adil) oranından YÜKSEK olan seçimler. "
                    "Kendi modelimize dayanmaz; uzun vadede kazandırdığı akademik olarak gösterilmiş tek yöntem budur. "
-                   "Pinnacle oranları football-data'dan gelir ve birkaç saat eski olabilir: oynamadan önce oranın hâlâ "
+                   "Keskin oranlar football-data'dan gelir ve birkaç saat eski olabilir: oynamadan önce oranın hâlâ "
                    "'Adil oran'ın üstünde olduğunu kontrol et. UEFA maçları bu kaynakta yok.")
         sv = profiles.sharp_values(scan_all, 0.02)
         if sv.empty:
-            st.info("Şu an iddaa'nın Pinnacle'dan pahalı fiyatladığı bir seçim yok (en sık sonuç budur).")
+            st.info("Şu an iddaa'nın keskin piyasadan pahalı fiyatladığı bir seçim yok (en sık sonuç budur).")
         else:
             x = sv[["mac", "bahis", "secim", "oran", "adil_oran", "blend_p", "blend_edge", "kickoff"]].copy()
             x["blend_p"] *= 100
