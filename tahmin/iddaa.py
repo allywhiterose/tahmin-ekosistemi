@@ -297,3 +297,46 @@ def attach_iddaa(pred: pd.DataFrame, snap: Snapshot, min_edge: float = 0.03,
         out.at[i, "iddaa_kelly"] = float(market.kelly_fraction(p[k], o[k], kelly_frac, kelly_cap))
         out.at[i, "iddaa_value"] = bool(ev[k] >= min_edge)
     return out
+
+
+# ------------------------------------------- iddaa bülteninden lig fikstürü
+def iddaa_fixtures(snap: Snapshot, matches: pd.DataFrame, days: float = 4.0, min_score: float = 0.85) -> pd.DataFrame:
+    """football-data'nın fikstür dosyası geç güncellenir (çoğu zaman Cuma öğleden sonra, bazen hiç).
+    Bu yüzden iddaa bültenindeki her maçı bizim liglerimizin takımlarıyla eşleştirip fikstür üretir:
+    iki takım da AYNI ligin son sezon takımlarıyla >= min_score benzerlikte eşleşmeli (yanlış eşleşmeye karşı).
+    Oranlar iddaa'nınkidir (piyasa çapası olarak kullanılır, kaynak 'iddaa')."""
+    from datetime import datetime, timezone
+    cols = ["league", "date", "home", "away", "odds_h", "odds_d", "odds_a", "book_open", "iddaa_start_utc"]
+    if not snap.ok or snap.events.empty or matches.empty:
+        return pd.DataFrame(columns=cols)
+    now = pd.Timestamp(datetime.now(timezone.utc)).tz_localize(None)
+    ev = snap.events[(snap.events["start_utc"] > now) & (snap.events["start_utc"] < now + pd.Timedelta(days=days))]
+    if "competition" in ev.columns:
+        ev = ev[~ev["competition"].fillna("").str.contains("UEFA")]
+    recent = matches[matches["date"] >= now - pd.Timedelta(days=400)]
+    teams = {lg: sorted(set(g["home"]) | set(g["away"])) for lg, g in recent.groupby("league") if lg != "CL"}
+    from functools import lru_cache
+
+    @lru_cache(maxsize=None)
+    def best(name: str, lg: str):
+        sc = [(name_score(name, t), t) for t in teams[lg]]
+        sc.sort(reverse=True)
+        if not sc or sc[0][0] < min_score:
+            return None
+        if len(sc) > 1 and sc[1][0] >= min_score and sc[1][0] >= sc[0][0] - 0.02:
+            return None  # iki aday neredeyse eşit: belirsiz, atla
+        return sc[0]
+    rows = []
+    for e in ev.itertuples():
+        found = []
+        for lg in teams:
+            h, a = best(e.home, lg), best(e.away, lg)
+            if h and a and h[1] != a[1]:
+                found.append((h[0] + a[0], lg, h[1], a[1]))
+        if len(found) != 1:  # hiç yoksa ya da birden fazla ligde eşleşiyorsa (belirsiz) atla
+            continue
+        _, lg, hn, an = found[0]
+        rows.append({"league": lg, "date": e.start_utc.normalize(), "home": hn, "away": an,
+                     "odds_h": e.iddaa_h, "odds_d": e.iddaa_d, "odds_a": e.iddaa_a, "book_open": "iddaa",
+                     "iddaa_start_utc": e.start_utc})
+    return pd.DataFrame(rows, columns=cols)

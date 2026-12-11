@@ -101,9 +101,10 @@ mtime = db.stat().st_mtime
 
 
 @st.cache_data(show_spinner="Tahminler hesaplanıyor...")
-def get_predictions(db_path: str, _mtime: float, half_life, w_market, min_edge, kelly_frac, prob):
+def get_predictions(db_path: str, _mtime: float, half_life, w_market, min_edge, kelly_frac, prob,
+                    snap_key=None, _snap=None):
     return predict.predict_fixtures(db_path, half_life=half_life, w_market=w_market,
-                                    min_edge=min_edge, kelly_frac=kelly_frac, prob=prob)
+                                    min_edge=min_edge, kelly_frac=kelly_frac, prob=prob, snap=_snap)
 
 
 @st.cache_data
@@ -146,7 +147,10 @@ snap = None
 
 # ----------------------------------------------------------- yaklaşan maçlar
 with tab_fx:
-    pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac, prob)
+    _s0 = iddaa.get_snapshot()
+    _key = str(_s0.fetched_at) if _s0.ok else None
+    pred = get_predictions(str(db), mtime, half_life, w_market, min_edge, kelly_frac, prob,
+                           _key, _s0 if _s0.ok else None)
     if pred.empty:
         st.caption("Bu günlerde lig fikstürü yok; iddaa'daki UEFA maçları gösteriliyor.")
     if True:

@@ -227,9 +227,11 @@ def cmd_gunluk(a):
     print(f"[gunluk] depolama: {paper._state['note']} | mevcut kayıt: {len(led)}")
     matches = data.load_matches(a.db)
     led = paper.settle(led, matches)
-    pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge)
     snap = iddaa.get_snapshot(force=True)
     print(f"[gunluk] iddaa: {'tamam' if snap.ok else 'ALINAMADI: ' + str(snap.error)}")
+    pred = predict.predict_fixtures(a.db, prob="stack", min_edge=a.min_edge, snap=snap if snap.ok else None)
+    if not pred.empty:
+        print(f"[gunluk] lig maçı tahmini: {len(pred)} | " + ", ".join(f"{k} {v}" for k, v in pred["league"].value_counts().items()))
     if not pred.empty:
         from . import sharp
         srcs = pd.Series([(sharp.fair_from_row(r) or {}).get("src", "yok") for r in pred.to_dict("records")])

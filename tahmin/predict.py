@@ -35,15 +35,31 @@ def _load_backtest(db) -> pd.DataFrame:
 def predict_fixtures(db=None, leagues: list[str] | None = None, as_of=None,
                      half_life: float = 365.0, w_market: float = 0.0, min_edge: float = 0.03,
                      devig_method: str = "power", kelly_frac: float = 0.25, kelly_cap: float = 0.05,
-                     odds_prefix: str = "odds", prob: str = "stack") -> pd.DataFrame:
+                     odds_prefix: str = "odds", prob: str = "stack", snap=None) -> pd.DataFrame:
     """prob='stack': piyasa+düzeltme (backtest tablosu varsa), yoksa Dixon-Coles'a düşer.
     Döndürülen 'model_kullanilan' kolonu hangisinin kullanıldığını söyler."""
     matches = load_matches(db, leagues=leagues)
     fixtures = load_matches(db, "fixtures", leagues)
+    as_of = pd.Timestamp(as_of) if as_of is not None else pd.Timestamp.today().normalize()
+    if not fixtures.empty:
+        fixtures = fixtures[fixtures["date"] >= as_of].copy()
+    if snap is not None and not matches.empty:  # football-data'da henüz olmayan maçları iddaa bülteninden ekle
+        from .iddaa import iddaa_fixtures
+        from .names import name_score
+        ext = iddaa_fixtures(snap, matches)
+        if leagues:
+            ext = ext[ext["league"].isin(leagues)]
+        if not fixtures.empty and not ext.empty:
+            def dup(r):
+                f = fixtures[(fixtures["league"] == r.league) & ((fixtures["date"] - r.date).abs() <= pd.Timedelta(days=1))]
+                return any(name_score(r.home, x.home) >= 0.85 and name_score(r.away, x.away) >= 0.85 for x in f.itertuples())
+            ext = ext[[not dup(r) for r in ext.itertuples()]]
+        if not ext.empty:
+            fixtures = pd.concat([fixtures, ext.drop(columns=["iddaa_start_utc"])], ignore_index=True) \
+                if not fixtures.empty else ext.drop(columns=["iddaa_start_utc"])
+            print(f"[tahmin] iddaa bülteninden {len(ext)} lig maçı eklendi (football-data fikstüründe yoktu)")
     if matches.empty or fixtures.empty:
         return pd.DataFrame()
-    as_of = pd.Timestamp(as_of) if as_of is not None else pd.Timestamp.today().normalize()
-    fixtures = fixtures[fixtures["date"] >= as_of].copy()
     models = fit_league_models(matches, as_of, half_life)
 
     rows = []
