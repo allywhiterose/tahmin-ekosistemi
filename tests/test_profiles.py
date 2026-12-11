@@ -69,7 +69,10 @@ def test_every_profile_respects_its_rules():
         assert legs["mac"].is_unique  # maç başına tek bacak
         assert abs(c["odds"] - legs["oran"].prod()) < 1e-9
         assert c["etiket"] in ("DEĞER", "RİSK PAYI")
-        assert (c["etiket"] == "DEĞER") == (c["ev"] > profiles.DEGER_MIN)
+        if c["etiket"] == "DEĞER":
+            assert c["ev"] > profiles.DEGER_MIN and (legs["kaynak"] != "model").all()
+        if (legs["kaynak"] == "model").any():
+            assert c["etiket"] == "RİSK PAYI"
 
 
 def test_daily_stake_cap():

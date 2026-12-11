@@ -130,7 +130,9 @@ def best_coupon(pool: pd.DataFrame, prof: Profile) -> dict:
         return {"n": 0}
     legs = c.iloc[best].reset_index(drop=True)
     out = {"legs": legs, "n": len(legs), **_evaluate(legs)}
-    out["etiket"] = "DEĞER" if out["ev"] > DEGER_MIN else "RİSK PAYI"
+    # "DEĞER" yalnızca her bacağın olasılığı keskin piyasadan geliyorsa: kendi modelimiz test edilmedi
+    sharp_only = legs["kaynak"].ne("model").all() if "kaynak" in legs.columns else False
+    out["etiket"] = "DEĞER" if (out["ev"] > DEGER_MIN and sharp_only) else "RİSK PAYI"
     return out
 
 
